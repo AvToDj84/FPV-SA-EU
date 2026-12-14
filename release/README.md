@@ -37,5 +37,6 @@ To go back: flash your backup, the original EasySA 0.27, or the stock tinySA fir
 ## Limits
 - Ultra mode off: the tinySA Ultra stops at 800 MHz (900 MHz on units with the high IF). ELRS 868 (default band) and everything above need Ultra mode on those units.
 - Above about 5.3-5.4 GHz (ZS405/406) the tinySA measures in harmonic mode: lower sensitivity on 5.8 GHz.
+  For a better quality scan above 5 GHz, use a Zeenko amplifier (LNA) in front of the RF input, optionally with a 4900-6200 MHz band pass filter.
 - On wide spans the peak frequency is only known to about one sweep point (0.7 MHz on 5.8 GHz, ~11 MHz on a 1-6 GHz custom range): a channel name can be a neighbour.
 - The manual (doc/) and its screenshots still describe 0.27.
