@@ -21,7 +21,7 @@
 #pragma GCC push_options
 #pragma GCC optimize ("Os")
 
-#define EZ_VERSION "0.27"
+#define EZ_VERSION "0.28"
 
 //==============================================================================
 // What the rest of the firmware expects from ui.c
@@ -675,8 +675,8 @@ static freq_t clamp_freq(freq_t f)
 // lists show a group's bands of the region in use, by frequency. New bands go at
 // the end: the index of a band is kept over power off.
 //------------------------------------------------------------------------------
-enum { GRP_HF, GRP_VHF, GRP_DEV, GRP_ISM, GRP_CELL, GROUP_COUNT };
-#define GROUP_TOP 3                  // the groups in the first list; ISM and Cellular network open from Radio and devices
+enum { GRP_HF, GRP_VHF, GRP_DEV, GRP_FPV, GRP_GNSS, GRP_ISM, GRP_CELL, GROUP_COUNT };
+#define GROUP_TOP 5                  // the groups in the first list; ISM and Cellular network open from Radio and devices
 static const uint8_t dev_sub[2] = {GRP_ISM, GRP_CELL};   // the lists inside Radio and devices, after its bands
 #define BAND_CUSTOM 255              // the range of your own (Custom range), not in the table
 #define R1 1
@@ -741,11 +741,28 @@ static const ezband_t bands[] = {
   {"LTE/NR 2500", GRP_CELL, 0, SAME(2496000, 2690000)},     // not shown: inside 2600 MHz
   {"3700 MHz",    GRP_CELL, RALL, SAME(3700000, 4200000)},  // n77 (USA, Japan)
   {"2300 MHz",    GRP_CELL, RALL, SAME(2300000, 2400000)},  // band 40 (Asia, India)
+  // FPV drones: analog video and military / aero telemetry
+  {"1.3 GHz",  GRP_FPV, RALL, SAME(1040000, 1380000)},   // 1.2 / 1.3 GHz video, ch 1080..1360
+  {"Mil 2.2G", GRP_FPV, RALL, SAME(2200000, 2300000)},   // telemetry, lower S band
+  {"Mil 2.5G", GRP_FPV, RALL, SAME(2450000, 2550000)},
+  {"Mil 2.6G", GRP_FPV, RALL, SAME(2600000, 2700000)},
+  {"3.3 GHz",  GRP_FPV, RALL, SAME(3150000, 3650000)},   // 3.3 GHz video, 3170..3630
+  {"4.9G X",   GRP_FPV, RALL, SAME(4970000, 5220000)},   // band X 4990..5200
+  {"5.8G L",   GRP_FPV, RALL, SAME(5340000, 5640000)},   // Lowband / LowRace 5362..5621
+  {"5.8 GHz",  GRP_FPV, RALL, SAME(5640000, 5960000)},   // bands A B E F R H, 5645..5945
+  // GNSS: GPS and Galileo
+  {"GNSS all", GRP_GNSS, RALL, SAME(1160000, 1610000)},
+  {"L5 / E5a", GRP_GNSS, RALL, SAME(1164000, 1189000)},
+  {"E5b",      GRP_GNSS, RALL, SAME(1195000, 1219000)},
+  {"L2",       GRP_GNSS, RALL, SAME(1215000, 1240000)},
+  {"E6",       GRP_GNSS, RALL, SAME(1260000, 1300000)},
+  {"L1 / E1",  GRP_GNSS, RALL, SAME(1559000, 1591000)},
 };
 #define BAND_COUNT (sizeof bands / sizeof bands[0])
 #define BAND_2M  10
 #define BAND_20M 4
-static const char *const group_name[GROUP_COUNT] = {"Amateur HF", "Amateur VHF / UHF", "Radio and devices", "ISM", "Cellular network"};
+static const char *const group_name[GROUP_COUNT] = {"Amateur HF", "Amateur VHF / UHF", "Radio and devices", "FPV drones", "GNSS",
+                                                     "ISM", "Cellular network"};
 
 static uint8_t ez_region;            // 0, 1, 2: IARU Region 1, 2, 3
 static uint8_t ez_greet_off;         // 1: no greeting at power on
@@ -863,6 +880,80 @@ static const char *usual_name(freq_t f)
   for (unsigned i = 0; i < sizeof usual / sizeof usual[0]; i++)
     if ((usual[i].regions >> ez_region) & 1 && k >= usual[i].lo && k <= usual[i].hi) return usual[i].name;
   return NULL;
+}
+
+// FPV video channels (MHz, CH1..CH8) of the bands A B E F R L H X
+static const char fpv_band[8] = {'A', 'B', 'E', 'F', 'R', 'L', 'H', 'X'};
+static const uint16_t fpv_ch[8][8] = {
+  {5865, 5845, 5825, 5805, 5785, 5765, 5745, 5725},
+  {5733, 5752, 5771, 5790, 5809, 5828, 5847, 5866},
+  {5705, 5685, 5665, 5645, 5885, 5905, 5925, 5945},
+  {5740, 5760, 5780, 5800, 5820, 5840, 5860, 5880},
+  {5658, 5695, 5732, 5769, 5806, 5843, 5880, 5917},
+  {5362, 5399, 5436, 5473, 5510, 5547, 5584, 5621},
+  {5653, 5693, 5733, 5773, 5813, 5853, 5893, 5933},
+  {4990, 5020, 5050, 5080, 5110, 5140, 5170, 5200},
+};
+// GNSS centres, kHz: the name alone, and the tag in a combination
+typedef struct { uint32_t khz; const char *name, *tag; } ezgnss_t;
+static const ezgnss_t gnss[] = {
+  {1575420, "GPS L1/E1", "L1"}, {1227600, "GPS L2", "L2"}, {1176450, "L5/E5a", "L5"},
+  {1207140, "Gal E5b", "E5b"}, {1278750, "Gal E6", "E6"},
+};
+// Where no channel matches: what the range is used for (kHz, the first match wins)
+static const ezusual_t fpv_range[] = {
+  {1040000, 1380000, "1.3G video", RALL}, {2200000, 2300000, "Mil telem", RALL},
+  {2400000, 2483500, "ISM 2.4", RALL}, {2483500, 2500000, "Mil/2.4 ext", RALL},
+  {2500000, 2700000, "Mil/LTE", RALL}, {3150000, 3650000, "3.3G video", RALL},
+  {4970000, 5220000, "4.9G video", RALL}, {5340000, 5640000, "5.8G low", RALL},
+  {5640000, 5960000, "5.8G video", RALL},
+};
+#define PN_MAX 8                     // channels near one peak
+#define PN_LEN 11                    // characters the peak list has room for (80 px at most, tested)
+typedef struct { uint16_t d; uint8_t id; } pn_t;  // kHz off; 0..63 FPV band * 8 + ch, 64..72 1.3 GHz, 80.. GNSS
+
+static int pn_add(pn_t *c, int n, uint32_t k, uint32_t at, uint32_t tol, int id)
+{
+  uint32_t d = k > at ? k - at : at - k;
+  if (d <= tol && n < PN_MAX) c[n++] = (pn_t){d, id};
+  return n;
+}
+
+// The name of a channel; a GNSS one as its tag in a combination
+static char *pn_name(char *e, int id, bool tag)
+{
+  if (id >= 80) return cat_str(e, tag ? gnss[id - 80].tag : gnss[id - 80].name);
+  if (id == 72) return cat_str(e, "1G3 1258");
+  if (id >= 64) { e = cat_str(e, "1G3 ch"); *e++ = '1' + id - 64; }
+  else { *e++ = fpv_band[id >> 3]; *e++ = '1' + (id & 7); }
+  *e = 0;
+  return e;
+}
+
+// The FPV / GNSS channels at k kHz, closest first: "A1/B8", "1G3 ch6/E6", or the
+// use of the range; written to p, false if nothing is known there
+__attribute__((noinline)) static bool preset_name(char *p, uint32_t k)
+{
+  pn_t c[PN_MAX];
+  int n = 0;
+  for (int i = 0; i < 64; i++) n = pn_add(c, n, k, fpv_ch[i >> 3][i & 7] * 1000u, 4000, i);
+  for (int i = 0; i < 9; i++)                     // 1.3 GHz: ch1..ch8, then 1258
+    n = pn_add(c, n, k, (i < 8 ? 1080 + 40 * i : 1258) * 1000u, 8000, 64 + i);
+  for (int i = 0; i < (int)(sizeof gnss / sizeof gnss[0]); i++) n = pn_add(c, n, k, gnss[i].khz, 5000, 80 + i);
+  for (int i = 1; i < n; i++)                     // closest first, a tie keeps the table order
+    for (int j = i; j > 0 && c[j].d < c[j - 1].d; j--) { pn_t t = c[j]; c[j] = c[j - 1]; c[j - 1] = t; }
+  char *e = p;
+  for (int i = 0; i < n; i++) {
+    char s[10];
+    int len = pn_name(s, c[i].id, n > 1) - s;
+    if (e - p + (i ? 1 : 0) + len > PN_LEN) break;
+    if (i) *e++ = '/';
+    e = cat_str(e, s);
+  }
+  if (n) return true;
+  for (unsigned i = 0; i < sizeof fpv_range / sizeof fpv_range[0]; i++)
+    if (k >= fpv_range[i].lo && k <= fpv_range[i].hi) { cat_str(p, fpv_range[i].name); return true; }
+  return false;
 }
 
 // kHz as MHz with only the decimals it needs: 144, 87.5, 433.05, 18.068
@@ -1273,9 +1364,13 @@ EZ_GUARD static void model_scan(void)
   }
   if (!bs_valid) return;                          // "Measuring ..."
   float top = -120;
+  int g = band_group(bs_band);
+  bool fg = g == GRP_FPV || g == GRP_GNSS;        // FPV / GNSS: their channel names only
   for (int i = 0; i < bs_n; i++) {
     freq_t f = getFrequency(bs_idx[i]);
-    M.peaks[i] = (ez_peak_t){f, actual_t[bs_idx[i]], usual_name(f)};
+    const char *nm = fg ? NULL : usual_name(f);
+    if (!nm && (fg || g < 0) && preset_name(b, (uint32_t)(f / 1000))) nm = keep(b);   // g < 0: Custom range
+    M.peaks[i] = (ez_peak_t){f, actual_t[bs_idx[i]], nm};
     if (actual_t[bs_idx[i]] > top) top = actual_t[bs_idx[i]];
   }
   M.n_peaks = bs_n;
@@ -2413,6 +2508,11 @@ EZ_GUARD static void model_list(void)
   if (list_kind == LIST_GROUPS) {
     M.title = list_owner == EZ_SCR_TX ? "TRANSMITTER CHECK: GROUP" : "BAND SCAN: GROUP";
     for (int i = 0; i < GROUP_TOP; i++) {
+      if (i == GRP_FPV || i == GRP_GNSS) {        // "first to last" says little here
+        M.items[i] = (ez_item_t){group_name[i], i == GRP_FPV ? "1.3 to 5.8 GHz, mil telemetry" :
+                                 "GPS L1 L2 L5, Galileo E1 E5 E6", 0, 0};
+        continue;
+      }
       char *e = cat_str(b, band_name(group_band(i, 0)));
       e = cat_str(e, " to ");
       cat_str(e, i == GRP_DEV ? "ISM, cellular" : band_name(group_band(i, group_count(i) - 1)));
@@ -2454,6 +2554,8 @@ EZ_GUARD static void model_list(void)
   }
   if (list_group == GRP_CELL) M.title = list_owner == EZ_SCR_TX ? "TRANSMITTER CHECK: CELLULAR" : "BAND SCAN: CELLULAR";
   if (list_group == GRP_ISM) M.title = list_owner == EZ_SCR_TX ? "TRANSMITTER CHECK: ISM" : "BAND SCAN: ISM";
+  if (list_group == GRP_FPV) M.title = list_owner == EZ_SCR_TX ? "TRANSMITTER CHECK: FPV" : "BAND SCAN: FPV";
+  if (list_group == GRP_GNSS) M.title = list_owner == EZ_SCR_TX ? "TRANSMITTER CHECK: GNSS" : "BAND SCAN: GNSS";
 }
 
 static void list_open(uint8_t kind, uint8_t sel)
@@ -2654,7 +2756,7 @@ static void list_back(void)
   else go(EZ_SCR_MENU);
 }
 
-// BAND: first the three groups, the one in use marked; a group opens its bands.
+// BAND: first the groups, the one in use marked; a group opens its bands.
 // BACK goes from the bands to the groups, and from the groups to the owner, the
 // screen the band is chosen for.
 static void band_list(uint8_t owner, uint8_t band)
