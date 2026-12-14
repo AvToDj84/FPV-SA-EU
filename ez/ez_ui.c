@@ -3113,7 +3113,7 @@ static void flush(int y, int h, const uint16_t *buf)
 // The greeting at power on, typed out like on an old terminal. A touch or the jog
 // skips it; Settings switches it off.
 //------------------------------------------------------------------------------
-static const char *const greet_line[2] = {"GREETINGS PROFESSOR FALKEN.", "SHALL WE PLAY A GAME?"};
+static const char *const greet_line[2] = {"TOGETHER WE SOLVE", "TOUGH PROBLEMS"};
 
 static bool greet_skip(void)
 {

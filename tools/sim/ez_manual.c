@@ -101,7 +101,7 @@ int main(void) {
 
   // Main menu
   // the greeting at power on (a frame of its own, not a model)
-  ez_build_greeting(0, "GREETINGS PROFESSOR FALKEN.", 27, "SHALL WE PLAY A GAME?", 21, 1);
+  ez_build_greeting(0, "TOGETHER WE SOLVE", 17, "TOUGH PROBLEMS", 14, 1);
   shot_built("00-greeting");
   base(&m, EZ_SCR_MENU, "MAIN MENU");
   const char *menu[][2] = {{"Signal Check", "433.920 MHz"}, {"Band Scan", "2 m"}, {"Transmitter Check", "20 m"},
