@@ -959,7 +959,8 @@ static char *fmt_range(char *p, int band)
 #error "EasySA needs backup registers 6 to 15"
 #endif
 #define EZ_BKP   ((volatile uint32_t *)&backup)
-#define EZ_MAGIC 0xE6u                // 0xE6: the band table of 0.28 (Europe only); older saved settings are dropped once
+#define EZ_MAGIC     0xE6u            // 0xE6: the band table of 0.28 (Europe only)
+#define EZ_MAGIC_027 0xE5u            // 0.27 and older: settings kept, remembered bands reset to ELRS 868
 
 static const uint32_t sc_spans[] = {50000, 200000, 1000000, 5000000, 20000000};
 #define SC_SPANS (sizeof sc_spans / sizeof sc_spans[0])
@@ -1004,21 +1005,22 @@ static void ez_store(void)
 static void ez_recall(void)
 {
   uint32_t f = EZ_BKP[15];
-  if ((f >> 24) != EZ_MAGIC) return;
+  bool v27 = (f >> 24) == EZ_MAGIC_027;           // settings of 0.27: kept, but its band numbers are not ours
+  if ((f >> 24) != EZ_MAGIC && !v27) return;
   if ((f & 0x0f) < EZ_THEME_COUNT)        ez_theme = f & 0x0f;
   ez_greet_off = (f >> 7) & 1;
   if (((f >> 8) & 0xff) < SC_SPANS)       sc_span = (f >> 8) & 0xff;
-  if (((f >> 16) & 0xff) < BAND_COUNT || ((f >> 16) & 0xff) == BAND_CUSTOM) bs_band = (f >> 16) & 0xff;
+  if (!v27 && (((f >> 16) & 0xff) < BAND_COUNT || ((f >> 16) & 0xff) == BAND_CUSTOM)) bs_band = (f >> 16) & 0xff;
   freq_t t = ((freq_t)(EZ_BKP[14] & 0xff) << 32) | EZ_BKP[13];
   if (EZ_BKP[8] < (EZ_BKP[14] >> 8) && (EZ_BKP[14] >> 8) <= 7000000) { cust_lo = EZ_BKP[8]; cust_hi = EZ_BKP[14] >> 8; }
   if (t > 0 && t <= 10000000000ULL) sc_target = t;
   f = EZ_BKP[12];
-  if ((f >> 24) != EZ_MAGIC) return;
+  if ((f >> 24) != (v27 ? EZ_MAGIC_027 : EZ_MAGIC)) return;
   if ((f & 0xff) <= TX_ATT_MAX && (f & 0xff) % 10 == 0) tx_att = f & 0xff;
   if (((f >> 8) & 0xff) < TX_LIMITS)      tx_limit = (f >> 8) & 0xff;
-  if (((f >> 16) & 0xff) < BAND_COUNT || ((f >> 16) & 0xff) == BAND_CUSTOM) tx_band = (f >> 16) & 0xff;
+  if (!v27 && (((f >> 16) & 0xff) < BAND_COUNT || ((f >> 16) & 0xff) == BAND_CUSTOM)) tx_band = (f >> 16) & 0xff;
   f = EZ_BKP[9];
-  if ((f >> 24) != EZ_MAGIC) return;
+  if ((f >> 24) != (v27 ? EZ_MAGIC_027 : EZ_MAGIC)) return;
   int16_t l = (int16_t)(f & 0xffff);
   if (l >= -1300 && l <= 300)             gen_level_x10 = l;
   if (((f >> 16) & 0xf) < GEN_MODS)       gen_mod = (f >> 16) & 0xf;
