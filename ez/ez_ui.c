@@ -712,13 +712,14 @@ static const ezband_t bands[] = {
   {"n28 700",  GRP_CELL, 758000, 788000},    // band 28 / n28
   {"B20 800",  GRP_CELL, 791000, 821000},    // band 20
   {"B8 900",   GRP_CELL, 925000, 960000},    // band 8
-  {"B32 1500", GRP_CELL, 1427000, 1517000},  // band 32 / n75, extended 1400 / 1500 MHz SDL (BE, NL)
+  {"B32 1400", GRP_CELL, 1427000, 1517000},  // band 32 / n75, extended 1400 MHz SDL (BE, NL)
   {"B3 1800",  GRP_CELL, 1805000, 1880000},  // band 3
   {"B1 2100",  GRP_CELL, 2110000, 2170000},  // band 1 / n1
   {"B7 2600",  GRP_CELL, 2500000, 2690000},  // bands 7 and 38: UL, TDD, DL
   {"n78 3500", GRP_CELL, 3400000, 3800000},  // n78
 };
 #define BAND_COUNT (sizeof bands / sizeof bands[0])
+_Static_assert(BAND_COUNT < 255, "a band index is a byte, 255 is BAND_CUSTOM");
 #define BAND_DEF 0                   // ELRS 868: Band Scan and Transmitter Check at first, and for a lost band
 static const char *const group_name[GROUP_COUNT] = {"FPV drones", "GNSS", "Radio and devices", "ISM", "Cellular network"};
 
@@ -744,11 +745,10 @@ static int group_band(int g, int n)
   for (int k = 0; k <= n; k++) {
     found = -1;
     for (int b = 0; b < (int)BAND_COUNT; b++)
-      if (bands[b].group == g && band_ok(b) && band_lo(b) > after &&
-          (found < 0 || band_lo(b) < band_lo(found)))
+      if (bands[b].group == g && bands[b].lo > after && (found < 0 || bands[b].lo < bands[found].lo))
         found = b;
     if (found < 0) return -1;
-    after = band_lo(found);
+    after = bands[found].lo;
   }
   return found;
 }
@@ -1464,7 +1464,8 @@ static void tx_test_sweep(float top, float floor_db)
 static void tx_test_start(void)
 {
   if (tx_test != TT_IDLE) { tx_test_end(TR_STOPPED); return; }   // a second press stops it
-  if (!tx_found || tx_kmax < 2) { tx_test_res = TR_NEED_SIGNAL; return; }
+  if (!tx_found) { tx_test_res = TR_NEED_SIGNAL; return; }
+  if (tx_kmax < 2) return;                        // 2H above the range: nothing to test
   if (tx_input > 0.0f) { tx_test_res = TR_TOO_STRONG; return; }
   // the attenuation in use now, and 10 dB more (or less, near the top)
   float a = roundf(get_attenuation());
@@ -1615,6 +1616,17 @@ EZ_GUARD static void model_tx(void)
     M.verdict_good = 0;
     M.verdict_warn = !tx_found;
   }
+  if (tx_kmax < 2) {                              // 2H above the range (5.8 GHz, or Ultra mode off)
+    M.verdict = "POWER ONLY";
+    M.verdict_good = 0;
+    M.verdict_warn = 0;
+    if (!M.banner) {
+      e = cat_str(b, "2H is above ");
+      e = ez_fmt_freq(e, maxFreq, 0);
+      cat_str(e, ": no harmonics to check");
+      M.banner = keep(b);
+    }
+  }
   // Over -10 dBm the tinySA may make harmonics of its own: no verdict from these
   // numbers, unless ATT TEST showed that it does not
   if (tx_held_input() > -10.0f && !att_ok) M.verdict = "INPUT TOO STRONG", M.verdict_good = 0, M.verdict_warn = 1;
@@ -1658,6 +1670,7 @@ EZ_GUARD static void model_txdetail(void)
     M.hdbm[k] = tx_res[k];
   }
   if (!tx_n) M.hf[0] = 0;
+  if (tx_out_of_range) return;                    // the sub line of model_tx: Ultra mode
   // the summary under the rows: ATT TEST, or the worst one against the limit
   if (tx_test != TT_IDLE) {
     e = cat_str(b, "ATT TEST ");
@@ -2493,7 +2506,7 @@ EZ_GUARD static void model_list(void)
       }
       char *e = cat_str(b, band_name(group_band(i, 0)));
       e = cat_str(e, " to ");
-      cat_str(e, i == GRP_DEV ? (group_count(GRP_ISM) ? "ISM, cellular" : "cellular") : band_name(group_band(i, group_count(i) - 1)));
+      cat_str(e, i == GRP_DEV ? "ISM, cellular" : band_name(group_band(i, group_count(i) - 1)));
       M.items[i] = (ez_item_t){group_name[i], keep(b), 0, 0};
     }
     if (band_ok(BAND_CUSTOM)) fmt_range(b, BAND_CUSTOM);
