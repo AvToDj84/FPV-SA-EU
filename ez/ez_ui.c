@@ -6,6 +6,10 @@
  * 2020-2022 Erik Kaashoek). The menu functions the console and sa_core.c call
  * do nothing here: EasySA draws its own screens (ez_screens.c).
  *
+ * Modified 2026-12-14 by AvToDj84 (FPV-SA-EU, 0.28 FPV/EU): FPV drones and GNSS
+ * band lists, peak names after FPV channels, GNSS signals and Belgian / Dutch
+ * allocations; amateur bands, DAB+ and the IARU region removed.
+ *
  * GPL v3 or later, same as the tinySA firmware.
  */
 #include "ch.h"
