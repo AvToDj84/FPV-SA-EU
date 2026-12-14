@@ -47,7 +47,7 @@ own risk, and keep a backup of your unit (see *Install*).
   or a tap on the number opens a keypad. Warns when a signal is strong enough to
   need an attenuator.
 - **Band Scan**: the four strongest signals in a band, each named after what
-  sits on that frequency in Belgium and the Netherlands (BIPT, RDI). This build
+  sits on that frequency. This build
   is Europe only: the amateur bands, DAB+ and the IARU region setting are gone.
   - **FPV drones**: ELRS 868, ELRS 915, 1.3 GHz video, military telemetry
     2.2, 2.5 and 2.6 GHz, 3.3 GHz video, 4.9 GHz band X, 5.8 GHz Lowband and
@@ -58,7 +58,7 @@ own risk, and keep a backup of your unit (see *Install*).
     lists **ISM** (ISM 433) and **Cellular network** (n28 700, B20 800,
     B8 900, B32 1400, B3 1800, B1 2100, B7 2600, n78 3500).
   - Around ELRS the neighbours are named, so a peak is not taken for ELRS by
-    mistake: SRD, alarms, RFID, LoRaWAN, NL Defence, rail (RMR, GSM-R uplink
+    mistake: SRD, alarms, RFID, LoRaWAN, rail (RMR, GSM-R uplink
     and downlink), B8 uplink and downlink, e.g. "ELRS/B8 UL", "GSM-R UL".
   - Everything above 800 MHz (900 MHz on newer units) needs Ultra mode.
   **Custom range** scans a start and stop of your own. HOLD keeps the
