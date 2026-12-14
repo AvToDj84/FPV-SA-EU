@@ -35,7 +35,7 @@ GitHub) or as [PDF](doc/EasySA-User-Manual.pdf) to download and print.
 **Hardware:** the tinySA Ultra (tinySA4, STM32F303, 4" screen). Not for the
 tinySA Basic. Other tinySA4 models have not been tried.
 
-**Status:** 0.28 FPV/EU (fork of EasySA 0.27): FPV drones and GNSS lists, Europe (BE/NL) bands and labels. Not yet tried on a real tinySA Ultra. A hobby project: use it at your
+**Status:** 0.28 FPV/EU (fork of EasySA 0.27): FPV drones and GNSS lists, Europe bands and labels. Not yet tried on a real tinySA Ultra. A hobby project: use it at your
 own risk, and keep a backup of your unit (see *Install*).
 
 ## The screens
@@ -49,7 +49,7 @@ own risk, and keep a backup of your unit (see *Install*).
 - **Band Scan**: the four strongest signals in a band, each named after what
   sits on that frequency. This build
   is Europe only: the amateur bands, DAB+ and the IARU region setting are gone.
-  - **FPV drones**: ELRS 868, ELRS 915, 1.3 GHz video, military telemetry
+  - **FPV drones**: ELRS 868, ELRS 915, 1.3 GHz video, telemetry
     2.2, 2.5 and 2.6 GHz, 3.3 GHz video, 4.9 GHz band X, 5.8 GHz Lowband and
     5.8 GHz (bands A B E F R H). A peak is named after its video channel,
     e.g. "R5/A4/B5" (closest first, within 4 MHz) or "1G3 ch6/E6".
