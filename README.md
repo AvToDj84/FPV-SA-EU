@@ -22,8 +22,8 @@ screens, not the instrument.
 The pictures come from the PC simulator (`tools/sim`), which draws with the same
 code as the firmware; the numbers in them are made up.
 
-**This fork: EasySA 0.28 FPV/EU.** FPV drones and GNSS band lists, Belgian and
-Dutch band labels. Firmware: [release/EasySA-0.28-FPV-EU-tinySA-Ultra.bin](release/EasySA-0.28-FPV-EU-tinySA-Ultra.bin),
+**This fork: EasySA 0.28 FPV/EU.** FPV drones and GNSS band lists, 
+Firmware: [release/EasySA-0.28-FPV-EU-tinySA-Ultra.bin](release/EasySA-0.28-FPV-EU-tinySA-Ultra.bin),
 install and changes: [release/README.md](release/README.md). Based on
 [AlpineRadioWaves/EasySA](https://github.com/AlpineRadioWaves/EasySA) 0.27, GPL-3.0.
 The WebFlasher's "Latest EasySA" installs the original EasySA, not this fork:
