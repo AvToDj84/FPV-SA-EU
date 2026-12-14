@@ -701,47 +701,44 @@ static const ezband_t bands[] = {
   {"2 m",   GRP_VHF, RALL, {144000, 144000, 144000}, {146000, 148000, 148000}},
   {"70 cm", GRP_VHF, RALL, {430000, 420000, 430000}, {440000, 450000, 440000}},
   {"23 cm", GRP_VHF, RALL, SAME(1240000, 1300000)},
-  // Radio and devices. Region 1 is Europe; Region 2 follows the USA and Canada;
-  // Region 3 has what is common there (FM from 76 MHz for Japan, UHF CB of
-  // Australia and New Zealand, the 915-928 MHz LoRa / ISM band). Mobile phone
-  // bands: the downlink, what the base stations send.
+  // Radio and devices: Europe first, Belgium and the Netherlands (BIPT, RDI).
+  // FM from 76 MHz in Region 3 for Japan. Mobile phone bands: the downlink,
+  // what the base stations send.
   {"CB",       GRP_DEV, RALL, SAME(26965, 27405)},
   {"FM radio", GRP_DEV, RALL, {87500, 88000, 76000}, {108000, 108000, 108000}},
   {"Airband",  GRP_DEV, RALL, SAME(118000, 137000)},
   {"PMR446",   GRP_DEV, R1, SAME(446000, 446200)},
   {"ISM 433",  GRP_ISM, R1 | R3, SAME(433050, 434790)},
-  {"ISM 868",  GRP_ISM, R1, SAME(863000, 870000)},
-  {"800 MHz",  GRP_CELL, RALL, SAME(791000, 821000)},    // band 20
-  {"900 MHz",  GRP_CELL, RALL, SAME(925000, 960000)},    // band 8
+  {"ELRS 868", GRP_FPV, RALL, SAME(863000, 870000)},    // SRD 863-870, ExpressLRS 868
+  {"B20 800",  GRP_CELL, RALL, SAME(791000, 821000)},    // band 20
+  {"B8 900",   GRP_CELL, RALL, SAME(925000, 960000)},    // band 8
   {"DAB+",     GRP_DEV, R1 | R3, SAME(174000, 240000)},
   {"WiFi 2.4", GRP_DEV, RALL, SAME(2400000, 2483500)},
-  // Amateur bands of Region 2 only
-  {"1.25 m", GRP_VHF, R2, SAME(222000, 225000)},
-  {"33 cm",  GRP_VHF, R2, SAME(902000, 928000)},
-  // Radio and devices of Region 2
-  {"MURS",      GRP_DEV, R2, SAME(151820, 154600)},
-  {"NOAA WX",   GRP_DEV, R2, SAME(162400, 162550)},
-  {"FRS/GMRS",  GRP_DEV, R2, SAME(462550, 467725)},
-  {"700 MHz",   GRP_CELL, RALL, SAME(729000, 803000)},   // bands 12, 13, 14, 17, 28
-  {"850 MHz",   GRP_CELL, RALL, SAME(869000, 894000)},   // band 5
-  {"ISM 915",   GRP_ISM, RALL, SAME(902000, 928000)},  // US ISM band, in every region
-  // Radio and devices of Region 3
-  {"UHF CB",    GRP_DEV, R3, SAME(476400, 477420)},
+  // Not shown (America, Asia); kept for the numbering
+  {"1.25 m", GRP_VHF, 0, SAME(222000, 225000)},
+  {"33 cm",  GRP_VHF, 0, SAME(902000, 928000)},
+  {"MURS",      GRP_DEV, 0, SAME(151820, 154600)},
+  {"NOAA WX",   GRP_DEV, 0, SAME(162400, 162550)},
+  {"FRS/GMRS",  GRP_DEV, 0, SAME(462550, 467725)},
+  {"n28 700",   GRP_CELL, RALL, SAME(758000, 788000)},   // band 28 / n28
+  {"850 MHz",   GRP_CELL, 0, SAME(869000, 894000)},      // not shown: band 5
+  {"ELRS 915",  GRP_FPV, RALL, SAME(902000, 928000)},    // ExpressLRS 915
+  {"UHF CB",    GRP_DEV, 0, SAME(476400, 477420)},
   {"LTE/NR 700", GRP_CELL, 0, SAME(758000, 803000)},     // not shown: inside 700 MHz
-  {"ISM 920",   GRP_DEV, 0, SAME(915000, 928000)},     // not shown: inside ISM 915; kept for the numbering
-  // Cellular network: the frequencies used for mobile phones around the world, the
-  // same in every region (downlink, what the base stations send; 3GPP bands)
-  {"LTE/NR 700",  GRP_CELL, 0, SAME(758000, 788000)},       // not shown: inside 700 MHz
-  {"1800 MHz",    GRP_CELL, RALL, SAME(1805000, 1880000)},  // band 3
-  {"2100 MHz",    GRP_CELL, RALL, SAME(2110000, 2200000)},  // bands 1, 66
-  {"2600 MHz",    GRP_CELL, RALL, SAME(2496000, 2690000)},  // bands 7, 38, 41
-  {"3500 MHz",    GRP_CELL, RALL, SAME(3300000, 3800000)},  // n78
-  {"1900 MHz",    GRP_CELL, RALL, SAME(1930000, 1995000)},  // bands 2, 25
-  {"AWS 2100",    GRP_CELL, 0, SAME(2110000, 2200000)},     // not shown: inside 2100 MHz
-  {"LTE/NR 2500", GRP_CELL, 0, SAME(2496000, 2690000)},     // not shown: inside 2600 MHz
-  {"3700 MHz",    GRP_CELL, RALL, SAME(3700000, 4200000)},  // n77 (USA, Japan)
-  {"2300 MHz",    GRP_CELL, RALL, SAME(2300000, 2400000)},  // band 40 (Asia, India)
-  // FPV drones: analog video and military / aero telemetry
+  {"ISM 920",   GRP_DEV, 0, SAME(915000, 928000)},     // not shown: inside ELRS 915; kept for the numbering
+  // Cellular network: the bands of the operators in Belgium and the Netherlands,
+  // the same in every region (downlink, what the base stations send; 3GPP bands)
+  {"LTE/NR 700",  GRP_CELL, 0, SAME(758000, 788000)},       // not shown: n28 700
+  {"B3 1800",     GRP_CELL, RALL, SAME(1805000, 1880000)},  // band 3
+  {"B1 2100",     GRP_CELL, RALL, SAME(2110000, 2170000)},  // band 1 / n1
+  {"B7 2600",     GRP_CELL, RALL, SAME(2500000, 2690000)},  // bands 7 and 38: UL, TDD, DL
+  {"n78 3500",    GRP_CELL, RALL, SAME(3400000, 3800000)},  // n78
+  {"1900 MHz",    GRP_CELL, 0, SAME(1930000, 1995000)},     // not shown: bands 2, 25 (America)
+  {"AWS 2100",    GRP_CELL, 0, SAME(2110000, 2200000)},     // not shown: inside B1 2100
+  {"LTE/NR 2500", GRP_CELL, 0, SAME(2496000, 2690000)},     // not shown: inside B7 2600
+  {"3700 MHz",    GRP_CELL, 0, SAME(3700000, 4200000)},     // not shown: n77 (USA, Japan)
+  {"2300 MHz",    GRP_CELL, 0, SAME(2300000, 2400000)},     // not shown: band 40 (Asia)
+  // FPV drones: analog video and military / aero telemetry (ELRS 868 / 915 above)
   {"1.3 GHz",  GRP_FPV, RALL, SAME(1040000, 1380000)},   // 1.2 / 1.3 GHz video, ch 1080..1360
   {"Mil 2.2G", GRP_FPV, RALL, SAME(2200000, 2300000)},   // telemetry, lower S band
   {"Mil 2.5G", GRP_FPV, RALL, SAME(2450000, 2550000)},
@@ -757,6 +754,8 @@ static const ezband_t bands[] = {
   {"L2",       GRP_GNSS, RALL, SAME(1215000, 1240000)},
   {"E6",       GRP_GNSS, RALL, SAME(1260000, 1300000)},
   {"L1 / E1",  GRP_GNSS, RALL, SAME(1559000, 1591000)},
+  // Cellular network, more
+  {"B32 1500", GRP_CELL, RALL, SAME(1452000, 1492000)},  // band 32 / n75, 1400 / 1500 MHz SDL (BE, NL)
 };
 #define BAND_COUNT (sizeof bands / sizeof bands[0])
 #define BAND_2M  10
@@ -849,8 +848,9 @@ static int band_pos(int b)
 
 // What usually sits at a frequency (kHz ranges, the first match wins, per region).
 // FT8 dial frequencies are the same everywhere; calling frequencies, APRS and
-// repeaters follow the IARU Region 1 band plans and, for Region 2, the ARRL / RAC
-// ones; Region 3 has no common ones.
+// repeaters follow the IARU Region 1 band plans. Around 868 / 915 MHz and the
+// mobile bands: Europe, Belgium (BIPT) and the Netherlands (RDI, Nationaal
+// Frequentieplan), EU 2021/1730 for the railway (RMR); 3GPP band numbers.
 typedef struct { uint32_t lo, hi; const char *name; uint8_t regions; } ezusual_t;
 static const ezusual_t usual[] = {
   {1840, 1843, "FT8", RALL}, {3573, 3576, "FT8", RALL}, {7074, 7077, "FT8", RALL},
@@ -862,23 +862,34 @@ static const ezusual_t usual[] = {
   {144295, 144305, "SSB calling", R1}, {144795, 144805, "APRS", R1}, {145495, 145505, "FM calling", R1},
   {145594, 145800, "Repeater", R1},
   {432195, 432205, "SSB calling", R1}, {433495, 433505, "FM calling", R1}, {438640, 439430, "Repeater", R1},
-  {433050, 434790, "ISM device", R1}, {446000, 446200, "PMR446", R1},
-  {868095, 868105, "LoRaWAN", R1}, {868295, 868305, "LoRaWAN", R1}, {868495, 868505, "LoRaWAN", R1},
-  // Region 2
-  {144195, 144205, "SSB calling", R2}, {144385, 144395, "APRS", R2}, {146515, 146525, "FM calling", R2},
-  {145100, 145500, "Repeater", R2}, {146605, 147395, "Repeater", R2},
-  {432095, 432105, "SSB calling", R2}, {445995, 446005, "FM calling", R2},
-  {162395, 162555, "NOAA WX", R2}, {462545, 462730, "FRS/GMRS", R2}, {467545, 467730, "FRS/GMRS", R2},
-  {151815, 151945, "MURS", R2}, {154565, 154605, "MURS", R2},
-  // Region 3
-  {476400, 477420, "UHF CB", R3}, {433050, 434790, "ISM device", R3},
+  {433050, 434790, "ISM device", R1 | R3}, {446000, 446200, "PMR446", R1},
+  // 868 MHz: SRD, ELRS 868 (863-870)
+  {868095, 868105, "LoRaWAN", RALL}, {868295, 868305, "LoRaWAN", RALL}, {868495, 868505, "LoRaWAN", RALL},
+  {868600, 868700, "ELRS/Alarm", RALL}, {869200, 869400, "ELRS/Alarm", RALL}, {869650, 869700, "ELRS/Alarm", RALL},
+  {865600, 867600, "ELRS/RFID", RALL}, {863000, 870000, "ELRS/SRD", RALL},
+  {870000, 873000, "NL Defence", RALL}, {873000, 874400, "IoT/NL Def", RALL},
+  {874400, 876000, "Rail UL", RALL}, {876000, 880000, "GSM-R UL", RALL}, {880000, 902000, "B8 UL", RALL},
+  // 915 MHz: ELRS 915 (902-928) on top of what Europe has there
+  {902000, 915000, "ELRS/B8 UL", RALL}, {915000, 916100, "ELRS/NL Def", RALL},
+  {916100, 918900, "ELRS/RFID", RALL}, {918900, 919400, "ELRS/NL Def", RALL},
+  {919400, 921000, "ELRS/Rail", RALL}, {921000, 925000, "ELRS/GSM-R", RALL},
+  {925000, 928000, "ELRS/B8 DL", RALL}, {928000, 960000, "B8 DL", RALL},
+  // Mobile phones: UL the phones send, DL the base stations
+  {703000, 733000, "n28 UL", RALL}, {758000, 788000, "n28 DL", RALL},
+  {791000, 821000, "B20 DL", RALL}, {832000, 862000, "B20 UL", RALL},
+  {1452000, 1492000, "B32 SDL", RALL},
+  {1710000, 1785000, "B3 UL", RALL}, {1805000, 1880000, "B3 DL", RALL},
+  {1880000, 1900000, "DECT", RALL}, {1900000, 1910000, "Rail FRMCS", RALL},
+  {1920000, 1980000, "B1 UL", RALL}, {2110000, 2170000, "B1 DL", RALL},
+  {2500000, 2570000, "B7 UL", RALL}, {2570000, 2620000, "B38 TDD", RALL}, {2620000, 2690000, "B7 DL", RALL},
+  {3400000, 3650000, "n78/3.3G v", RALL}, {3650000, 3800000, "n78", RALL},
 };
 
-static const char *usual_name(freq_t f)
+// The name of the first range of a table at k kHz, NULL none
+static const char *range_name(const ezusual_t *t, unsigned n, uint32_t k)
 {
-  uint32_t k = (uint32_t)(f / 1000);
-  for (unsigned i = 0; i < sizeof usual / sizeof usual[0]; i++)
-    if ((usual[i].regions >> ez_region) & 1 && k >= usual[i].lo && k <= usual[i].hi) return usual[i].name;
+  for (unsigned i = 0; i < n; i++)
+    if ((t[i].regions >> ez_region) & 1 && k >= t[i].lo && k <= t[i].hi) return t[i].name;
   return NULL;
 }
 
@@ -900,11 +911,12 @@ static const ezgnss_t gnss[] = {
   {1575420, "GPS L1/E1", "L1"}, {1227600, "GPS L2", "L2"}, {1176450, "L5/E5a", "L5"},
   {1207140, "Gal E5b", "E5b"}, {1278750, "Gal E6", "E6"},
 };
-// Where no channel matches: what the range is used for (kHz, the first match wins)
+// Where no channel and nothing of usual[] matches: what the range is used for (kHz,
+// the first match wins; 2500-2690 is the mobile bands there)
 static const ezusual_t fpv_range[] = {
   {1040000, 1380000, "1.3G video", RALL}, {2200000, 2300000, "Mil telem", RALL},
   {2400000, 2483500, "ISM 2.4", RALL}, {2483500, 2500000, "Mil/2.4 ext", RALL},
-  {2500000, 2700000, "Mil/LTE", RALL}, {3150000, 3650000, "3.3G video", RALL},
+  {2500000, 2700000, "Mil telem", RALL}, {3150000, 3650000, "3.3G video", RALL},
   {4970000, 5220000, "4.9G video", RALL}, {5340000, 5640000, "5.8G low", RALL},
   {5640000, 5960000, "5.8G video", RALL},
 };
@@ -930,8 +942,8 @@ static char *pn_name(char *e, int id, bool tag)
   return e;
 }
 
-// The FPV / GNSS channels at k kHz, closest first: "A1/B8", "1G3 ch6/E6", or the
-// use of the range; written to p, false if nothing is known there
+// The FPV / GNSS channels at k kHz, closest first: "A1/B8", "1G3 ch6/E6"; written
+// to p, false if none is near
 __attribute__((noinline)) static bool preset_name(char *p, uint32_t k)
 {
   pn_t c[PN_MAX];
@@ -950,10 +962,18 @@ __attribute__((noinline)) static bool preset_name(char *p, uint32_t k)
     if (i) *e++ = '/';
     e = cat_str(e, s);
   }
-  if (n) return true;
-  for (unsigned i = 0; i < sizeof fpv_range / sizeof fpv_range[0]; i++)
-    if (k >= fpv_range[i].lo && k <= fpv_range[i].hi) { cat_str(p, fpv_range[i].name); return true; }
-  return false;
+  return n > 0;
+}
+
+// The name of a peak at k kHz. FPV, GNSS and Custom range (pre): the channel first,
+// then what usually sits there, then the use of the range; others: what usually
+// sits there. A channel name is built in b. NULL: nothing known
+static const char *peak_name(char *b, uint32_t k, bool pre)
+{
+  if (pre && preset_name(b, k)) return b;
+  const char *nm = range_name(usual, sizeof usual / sizeof usual[0], k);
+  if (!nm && pre) nm = range_name(fpv_range, sizeof fpv_range / sizeof fpv_range[0], k);
+  return nm;
 }
 
 // kHz as MHz with only the decimals it needs: 144, 87.5, 433.05, 18.068
@@ -1365,11 +1385,11 @@ EZ_GUARD static void model_scan(void)
   if (!bs_valid) return;                          // "Measuring ..."
   float top = -120;
   int g = band_group(bs_band);
-  bool fg = g == GRP_FPV || g == GRP_GNSS;        // FPV / GNSS: their channel names only
+  bool pre = g == GRP_FPV || g == GRP_GNSS || g < 0;   // g < 0: Custom range
   for (int i = 0; i < bs_n; i++) {
     freq_t f = getFrequency(bs_idx[i]);
-    const char *nm = fg ? NULL : usual_name(f);
-    if (!nm && (fg || g < 0) && preset_name(b, (uint32_t)(f / 1000))) nm = keep(b);   // g < 0: Custom range
+    const char *nm = peak_name(b, (uint32_t)(f / 1000), pre);
+    if (nm == b) nm = keep(b);
     M.peaks[i] = (ez_peak_t){f, actual_t[bs_idx[i]], nm};
     if (actual_t[bs_idx[i]] > top) top = actual_t[bs_idx[i]];
   }
@@ -2509,13 +2529,13 @@ EZ_GUARD static void model_list(void)
     M.title = list_owner == EZ_SCR_TX ? "TRANSMITTER CHECK: GROUP" : "BAND SCAN: GROUP";
     for (int i = 0; i < GROUP_TOP; i++) {
       if (i == GRP_FPV || i == GRP_GNSS) {        // "first to last" says little here
-        M.items[i] = (ez_item_t){group_name[i], i == GRP_FPV ? "1.3 to 5.8 GHz, mil telemetry" :
+        M.items[i] = (ez_item_t){group_name[i], i == GRP_FPV ? "ELRS, 1.3-5.8 GHz video, mil" :
                                  "GPS L1 L2 L5, Galileo E1 E5 E6", 0, 0};
         continue;
       }
       char *e = cat_str(b, band_name(group_band(i, 0)));
       e = cat_str(e, " to ");
-      cat_str(e, i == GRP_DEV ? "ISM, cellular" : band_name(group_band(i, group_count(i) - 1)));
+      cat_str(e, i == GRP_DEV ? (group_count(GRP_ISM) ? "ISM, cellular" : "cellular") : band_name(group_band(i, group_count(i) - 1)));
       M.items[i] = (ez_item_t){group_name[i], keep(b), 0, 0};
     }
     if (band_ok(BAND_CUSTOM)) fmt_range(b, BAND_CUSTOM);
@@ -2549,7 +2569,8 @@ EZ_GUARD static void model_list(void)
   for (int i = n; list_group == GRP_DEV && i < EZ_LIST_MAX; i++) {   // the lists inside
     int g = dev_sub_at(i);
     if (g < 0) break;
-    plot_printf(b, sizeof b, "%d bands  >", group_count(g));
+    int c = group_count(g);
+    plot_printf(b, sizeof b, c == 1 ? "%d band  >" : "%d bands  >", c);
     M.items[i] = (ez_item_t){group_name[g], keep(b), 0, 0};
   }
   if (list_group == GRP_CELL) M.title = list_owner == EZ_SCR_TX ? "TRANSMITTER CHECK: CELLULAR" : "BAND SCAN: CELLULAR";
