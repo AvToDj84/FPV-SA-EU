@@ -1405,6 +1405,7 @@ static void tx_apply(void)
   no_external_gain();
   set_external_gain(-(float)tx_att);
   tx_n = 0;                                       // also RESET: the held values go
+  tx_kmax = 0;                                    // set again when the band sweep finds the transmitter
   tx_found = false;
   tx_test = TT_IDLE;
   tx_test_res = TR_NONE;
@@ -1461,11 +1462,13 @@ static void tx_test_sweep(float top, float floor_db)
   tx_test_evaluate();
 }
 
+static void note(const char *text);
+
 static void tx_test_start(void)
 {
   if (tx_test != TT_IDLE) { tx_test_end(TR_STOPPED); return; }   // a second press stops it
   if (!tx_found) { tx_test_res = TR_NEED_SIGNAL; return; }
-  if (tx_kmax < 2) return;                        // 2H above the range: nothing to test
+  if (tx_kmax < 2) { note("ATT TEST: 2H is above the range"); return; }   // nothing to test
   if (tx_input > 0.0f) { tx_test_res = TR_TOO_STRONG; return; }
   // the attenuation in use now, and 10 dB more (or less, near the top)
   float a = roundf(get_attenuation());
@@ -1565,7 +1568,8 @@ EZ_GUARD static void model_tx(void)
   else if (tx_test_res == TR_FAIL)
     M.banner = "ATT TEST: the tinySA makes harmonics. Add external attenuation";
   else if (tx_input > -10.0f && !att_ok)
-    M.banner = "Over -10 dBm at the input: add attenuation, or ATT TEST (tap the bars)";
+    M.banner = tx_kmax == 1 ? "Over -10 dBm at the input: add attenuation"   // POWER ONLY: no ATT TEST
+                            : "Over -10 dBm at the input: add attenuation, or ATT TEST (tap the bars)";
   if (att_ok) M.chip[2] = "ATT TEST OK";
   if (tx_out_of_range) {
     M.verdict = "NO SIGNAL";
