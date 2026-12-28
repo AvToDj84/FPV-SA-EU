@@ -2579,9 +2579,23 @@ static void st_back(void)
 //------------------------------------------------------------------------------
 // Main menu
 //------------------------------------------------------------------------------
-enum { MENU_SIGNAL, MENU_SCAN, MENU_TX, MENU_GEN, MENU_FILTER, MENU_SETTINGS, MENU_COUNT };
+enum {
+  MENU_SIGNAL,
+  MENU_SCAN,
+  MENU_TX,
+  MENU_GEN,
+  MENU_FILTER,
+  MENU_SETTINGS,
+  MENU_COUNT
+};
 static const char *const menu_label[MENU_COUNT] = {
-  "Signal Check", "Band Scan", "Transmitter Check", "Signal Generator", "Filter Test", "Settings" };
+  "Signal Check",
+  "Band Scan",
+  "Transmitter Check",
+  "Signal Generator",
+  "Filter Test",
+  "Settings"
+};
 static const char *const menu_note[MENU_COUNT] = {
   "How strong is a signal, and is it on the right frequency? Pick a frequency, read the level.",
   "Which signals are in a band? The strongest ones, in a list. Pick one to check it.",
