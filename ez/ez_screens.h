@@ -31,6 +31,7 @@ enum {
   EZ_SCR_SOON,       // a screen that is not built yet
   EZ_SCR_SELFTEST,   // the firmware's self test: instructions, then the list of tests
   EZ_SCR_TXDETAIL,   // Transmitter Check, full screen: every harmonic with frequency and level
+  EZ_SCR_CHANNEL,    // integrated channel power and adjacent channels
   EZ_SCR_COUNT
 };
 
@@ -115,6 +116,7 @@ typedef struct {
   uint8_t n_harm;
   // warning banner above the keys, NULL none
   const char *banner;
+  bool banner_hint;              // 2026-12-28. Keep hints distinct from warnings.
   // Signal Generator
   uint8_t gen_on;
   const char *gen_freq, *gen_level, *gen_mod;

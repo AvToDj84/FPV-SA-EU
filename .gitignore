@@ -30,3 +30,4 @@ tools/sim/ez_sim32
 !tools/app/*.py
 __pycache__/
 !tools/app/icon/*
+!tools/arm/*.py

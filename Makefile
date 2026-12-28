@@ -300,7 +300,8 @@ UDEFS+= -DVNA_USE_LSE
 UDEFS+= -DUSB_DP_R_VDD
 ifeq ($(EASY),1)
 UDEFS+= -D__EASY__ -DDT_LANDSCAPE -DDT_MAX_PRIMS=135 -DDT_MAX_POINTS=560
-USE_OPT += -fstack-protector-explicit
+# Stack canaries are supplied by ez_ui.c. Keep this flag off the link command.
+USE_COPT += -fstack-protector-explicit
 endif
 #-DCH_DBG_STATISTICS 
 else
@@ -328,6 +329,11 @@ include $(RULESPATH)/rules.mk
 #include $(CHIBIOS)/memory.mk
 
 $(OBJS): $(VERSION_FILE)
+
+ifeq ($(TARGET)/$(EASY),F303/1)
+# Keep EasySA inside its 240 KiB application region. Leave RF flags alone.
+$(addprefix $(OBJDIR)/,ff.o ez_ui.o ez_screens.o ez_touchcal.o dt_gfx.o): CFLAGS += -Os
+endif
 
 
 ifeq ($(TARGET),F303)
