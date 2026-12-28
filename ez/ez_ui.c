@@ -971,6 +971,8 @@ static const uint32_t sc_spans[] = {50000, 200000, 1000000, 5000000, 20000000};
 static freq_t sc_target = 433920000;
 static uint8_t sc_span = 2;
 static uint8_t bs_band = BAND_DEF;
+// Keep the last completed display trace stable when the next sweep is interrupted.
+static float display_trace[POINTS_COUNT];
 static const int8_t tx_limits[] = {-40, -43, -50, -60, -70};   // dBc
 #define TX_LIMITS (sizeof tx_limits / sizeof tx_limits[0])
 #define TX_ATT_MAX 70
@@ -1232,7 +1234,8 @@ static void bs_apply(void)
 static void bs_analyze(void)
 {
   int n = sweep_points;
-  if (n < 3) return;
+  if (n < 3 || n > POINTS_COUNT) { bs_valid = false; bs_n = 0; return; }
+  memcpy(display_trace, actual_t, n * sizeof display_trace[0]);
   float thr = noise_floor() + 10.0f;
   int sep = n / 40 < 2 ? 2 : n / 40;
   bs_n = 0;
@@ -1343,11 +1346,12 @@ EZ_GUARD static void model_scan(void)
     freq_t f = getFrequency(bs_idx[i]);
     const char *nm = peak_name(b, (uint32_t)(f / 1000), pre);
     if (nm == b) nm = keep(b);
-    M.peaks[i] = (ez_peak_t){f, actual_t[bs_idx[i]], nm};
-    if (actual_t[bs_idx[i]] > top) top = actual_t[bs_idx[i]];
+    M.peaks[i] = (ez_peak_t){f, display_trace[bs_idx[i]], nm};
+    if (display_trace[bs_idx[i]] > top) top = display_trace[bs_idx[i]];
   }
   M.n_peaks = bs_n;
   chart_auto(bs_n ? top : noise_floor() + 20);
+  M.trace = display_trace;
   if (bs_info && bs_sel < bs_n) model_scan_info();
   else bs_info = false;
 }
@@ -2948,8 +2952,14 @@ static void note(const char *text)
 
 static bool csv_screen(void)
 {
-  return ez_screen == EZ_SCR_SIGNAL || ez_screen == EZ_SCR_SCAN || ez_screen == EZ_SCR_TX ||
-         ez_screen == EZ_SCR_TXDETAIL || ez_screen == EZ_SCR_FILTER;
+  switch (ez_screen) {
+  case EZ_SCR_SCAN: return bs_valid;
+  case EZ_SCR_SIGNAL:
+  case EZ_SCR_TX:
+  case EZ_SCR_TXDETAIL:
+  case EZ_SCR_FILTER: return true;
+  default: return false;
+  }
 }
 
 // Modified 2026-12-27: preserve existing captures and detect incomplete writes.
@@ -3055,7 +3065,7 @@ static FRESULT csv_line(const char *text)
 // The measurement as a table: the sweep (frequency, level), or the harmonics
 EZ_GUARD static void save_csv_file(void)
 {
-  if (!sd_check()) return;
+  if (!csv_screen() || !sd_check()) return;
   char name[FF_LFN_BUF], b[EZ_LINE];
   FRESULT res = sd_create(name, sizeof name, "csv");
   if (res == FR_OK) {
@@ -3068,8 +3078,9 @@ EZ_GUARD static void save_csv_file(void)
     } else {
       res = csv_line(ez_screen == EZ_SCR_FILTER ? "Frequency (Hz),Response (dB)\r\n"
                                                 : "Frequency (Hz),Level (dBm)\r\n");
+      const float *data = ez_screen == EZ_SCR_SCAN ? display_trace : actual_t;
       for (int i = 0; i < sweep_points && res == FR_OK; i++) {
-        plot_printf(b, sizeof b, "%U,%.2f\r\n", getFrequency(i), actual_t[i]);
+        plot_printf(b, sizeof b, "%U,%.2f\r\n", getFrequency(i), data[i]);
         res = csv_line(b);
       }
     }
