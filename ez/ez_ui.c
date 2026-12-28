@@ -1210,6 +1210,14 @@ static void sc_step(int dir)
 //------------------------------------------------------------------------------
 static bool bs_hold;                 // max hold: catch signals that come and go
 static bool bs_valid, bs_out_of_range;
+static uint16_t bs_points;
+static freq_t bs_start, bs_stop;
+
+static bool bs_current(void)
+{
+  return bs_valid && !bs_out_of_range && sweep_points == bs_points &&
+         getFrequency(0) == bs_start && getFrequency(bs_points - 1) == bs_stop;
+}
 static uint8_t bs_sel, bs_n;
 #define BS_PEAKS 4                   // as many as the list under the chart shows
 static int16_t bs_idx[BS_PEAKS];
@@ -1235,6 +1243,9 @@ static void bs_analyze(void)
 {
   int n = sweep_points;
   if (n < 3 || n > POINTS_COUNT) { bs_valid = false; bs_n = 0; return; }
+  bs_points = n;
+  bs_start = getFrequency(0);
+  bs_stop = getFrequency(n - 1);
   memcpy(display_trace, actual_t, n * sizeof display_trace[0]);
   float thr = noise_floor() + 10.0f;
   int sep = n / 40 < 2 ? 2 : n / 40;
@@ -1338,7 +1349,7 @@ EZ_GUARD static void model_scan(void)
     M.banner = keep(b);
     return;
   }
-  if (!bs_valid) return;                          // "Measuring ..."
+  if (!bs_current()) return;                         // "Measuring ..."
   float top = -120;
   int g = band_group(bs_band);
   bool pre = g == GRP_FPV || g == GRP_GNSS || g < 0;   // g < 0: Custom range
@@ -2696,7 +2707,7 @@ static void menu_open(int i)
 // Band Scan: the selected signal in Signal Check
 static void bs_check(void)
 {
-  if (!bs_n) return;
+  if (!bs_n || !bs_current()) return;
   sc_target = getFrequency(bs_idx[bs_sel]);
   go(EZ_SCR_SIGNAL);
 }
@@ -2953,7 +2964,7 @@ static void note(const char *text)
 static bool csv_screen(void)
 {
   switch (ez_screen) {
-  case EZ_SCR_SCAN: return bs_valid;
+  case EZ_SCR_SCAN: return bs_current();
   case EZ_SCR_SIGNAL:
   case EZ_SCR_TX:
   case EZ_SCR_TXDETAIL:
