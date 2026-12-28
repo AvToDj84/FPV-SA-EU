@@ -2028,12 +2028,82 @@ static uint8_t st_failed;            // fail or critical in the last full run
 static const char *st_result;        // for the Settings list: "pass" / "2 failed", NULL not run
 static char st_result_buf[16];
 
+// Modified 2026-12-28. A full Self test and a distinct touch confirmation precede every level run.
+// CPU-only CCM. The sweep thread owns this copy. Never pass it to DMA.
+enum { LEVEL_OFF, LEVEL_CHECK, LEVEL_BUSY, LEVEL_SAVED, LEVEL_FAILED, LEVEL_FLASH };
+static uint8_t level_phase;
+static config_t level_saved __attribute__((section(".ram4.ez_level")));
+static const void *precheck_snapshot;
+
+static void *level_snapshot(void)
+{
+  return memcpy(&level_saved, &config, sizeof config);
+}
+
+void *ez_level_begin(void)
+{
+  level_phase = LEVEL_BUSY;
+  return level_snapshot();
+}
+
+void ez_level_finish(int status)
+{
+  level_phase = status > 0 ? LEVEL_SAVED : status < 0 ? LEVEL_FLASH : LEVEL_FAILED;
+  ez_screen = EZ_SCR_SELFTEST;
+  st_phase = ST_IDLE;
+  ez_dirty = true;
+}
+
+static bool level_ready(void)
+{
+  return level_phase == LEVEL_CHECK && st_phase == ST_DONE && st_result && !st_failed;
+}
+
+// Only the sweep thread runs calibrate(). Do not nest its stack under a touch event.
+static void level_start(void)
+{
+  if (!level_ready()) return;
+  no_external_gain();
+  level_phase = LEVEL_BUSY;
+  sweep_mode = SWEEP_CALIBRATE;
+}
+
+EZ_GUARD __attribute__((noinline)) static void model_level(void)
+{
+  char b[EZ_LINE];
+  M.title = "LEVEL CAL";
+  M.info_title = "INPUT LEVEL CALIBRATION";
+  ez_fmt_freq(cat_str(b, "100 kHz to "), ULTRA_MAX_FREQ, 3);
+  M.info_big[0] = keep(b);
+  if (level_phase == LEVEL_CHECK) {
+    bool ready = level_ready();
+    M.info_big[1] = ready ? "All tests passed" : "Connect CAL directly to RF";
+    M.info = ready ? "Leave the short SMA cable in place. CALIBRATE measures the input and saves the new levels after a successful run." :
+                     "Remove external sources and antennas. Use the short SMA cable. Run the full self test before calibration.";
+    M.info2 = "The separate high-frequency correction requires an external source and is skipped.";
+    M.keys[0] = ready ? "CALIBRATE" : "SELF TEST"; M.keys[1] = "BACK"; M.main_key = 1;
+  } else if (level_phase == LEVEL_BUSY) {
+    M.info_big[1] = "Measuring input levels...";
+    M.info = "Keep the cable connected and the instrument powered until the result appears.";
+  } else {
+    M.info_big[1] = level_phase == LEVEL_SAVED ? "Saved and verified" :
+                    level_phase == LEVEL_FLASH ? "Flash verification failed" : "Calibration failed";
+    M.info = level_phase == LEVEL_SAVED ? "Disconnect the cable before normal use. Output calibration and Ultra mode are unchanged." :
+             level_phase == LEVEL_FLASH ? "Previous settings restored in RAM. Flash contents are uncertain. Check the backup before restarting." :
+                                          "Check the cable. Previous settings restored. No new calibration was saved.";
+    M.keys[0] = "BACK"; M.main_key = 0;
+  }
+}
+
 static void st_start(void)
 {
   no_external_gain();
   sweep_mode = 0;                                 // as ui.c: stop the sweep first
   setting.test = 0;
   setting.test_argument = 0;
+  ez_selftest_invalidate();
+  // The core ends the test by recalling flash, even on failure.
+  precheck_snapshot = level_phase == LEVEL_CHECK ? level_snapshot() : NULL;
   st_phase = ST_RUNNING;
   sweep_mode = SWEEP_SELFTEST;
 }
@@ -2049,6 +2119,7 @@ static int st_count(void)
 // Called from the self test (sweep thread): redraw when something changed
 void ez_selftest_progress(void)
 {
+  if (level_phase == LEVEL_BUSY) return;   // internal filter check, no screen takeover
   static uint32_t last;
   if (st_phase != ST_RUNNING) {                   // also when started from the console
     st_phase = ST_RUNNING;
@@ -2072,9 +2143,14 @@ static void st_finish(void)
 {
   const char *c;
   int n = st_count();
-  st_failed = 0;
+  if (precheck_snapshot) {
+    memcpy(&config, precheck_snapshot, sizeof config);
+    precheck_snapshot = NULL;
+    update_min_max_freq();
+  }
+  st_failed = n == 0;
   for (int i = 0; i < n; i++)
-    if (ez_selftest_state(i, &c) >= 2) st_failed++;
+    if (ez_selftest_state(i, &c) != 1) st_failed++;  // pending tests cannot authorize a save
   if (st_failed) {
     char *e = ez_fmt_uint(st_result_buf, st_failed);
     cat_str(e, " failed");
@@ -2091,6 +2167,10 @@ EZ_GUARD static void model_selftest(void)
   M.screen = EZ_SCR_SELFTEST;
   M.title = "SELF TEST";
   M.st_cur = -1;
+  if (level_phase && (st_phase == ST_IDLE || level_ready() || level_phase == LEVEL_BUSY)) {
+    model_level();
+    return;
+  }
   if (st_phase == ST_IDLE) {
     M.note = "The tinySA checks itself with its own test signal; this takes a while. "
              "Your settings and calibration stay as they are. Then press START.";
@@ -2317,7 +2397,7 @@ EZ_GUARD static void model_keypad(void)
 enum { LIST_SETTINGS, LIST_GROUPS, LIST_BANDS, LIST_FIRMWARE, LIST_CUSTOM };
 static uint8_t list_kind, list_sel, list_group, list_owner = EZ_SCR_SCAN;
 
-enum { SET_THEME, SET_CLOCK, SET_ULTRA, SET_SELFTEST, SET_TOUCH_CAL, SET_GREETING,
+enum { SET_THEME, SET_CLOCK, SET_ULTRA, SET_SELFTEST, SET_LEVEL, SET_TOUCH_CAL, SET_GREETING,
        SET_USB_DISK, SET_SD_UPDATE, SET_DFU, SET_ABOUT, SET_COUNT };
 
 //------------------------------------------------------------------------------
@@ -2475,6 +2555,7 @@ EZ_GUARD static void model_list(void)
     M.items[SET_CLOCK]      = (ez_item_t){"Date and time", keep(b), 0, 0};
     M.items[SET_ULTRA]      = (ez_item_t){"Ultra mode (above 800 MHz)", config.ultra ? "ON" : "OFF", config.ultra, 0};
     M.items[SET_SELFTEST]   = (ez_item_t){"Self test", st_result, st_failed == 0 && st_result, st_failed > 0};
+    M.items[SET_LEVEL]      = (ez_item_t){"Level calibration", config.input_is_calibrated ? "Input calibrated" : "Run setup", config.input_is_calibrated, 0};
     M.items[SET_TOUCH_CAL]  = (ez_item_t){"Touch calibration", "5 points", 0, 0};
     M.items[SET_GREETING]   = (ez_item_t){"Greeting at power on", ez_greet_off ? "OFF" : "ON", 0, 0};
     M.items[SET_USB_DISK]   = (ez_item_t){"SD card as USB drive", NULL, 0, 0};
@@ -2570,9 +2651,11 @@ static void list_open(uint8_t kind, uint8_t sel)
 // Self test: back to its line in Settings
 static void st_back(void)
 {
+  if (level_phase == LEVEL_BUSY) return;
   st_phase = ST_IDLE;
   go(EZ_SCR_LIST);
-  list_open(LIST_SETTINGS, SET_SELFTEST);
+  list_open(LIST_SETTINGS, level_phase ? SET_LEVEL : SET_SELFTEST);
+  level_phase = LEVEL_OFF;
 }
 
 
@@ -2695,7 +2778,12 @@ static void list_choose(int i)
       update_min_max_freq();
       config_save();
       break;
-    case SET_SELFTEST:   st_phase = ST_IDLE; go(EZ_SCR_SELFTEST); break;
+    case SET_LEVEL:
+    case SET_SELFTEST:
+      level_phase = i == SET_LEVEL ? LEVEL_CHECK : LEVEL_OFF;
+      st_phase = ST_IDLE;
+      go(EZ_SCR_SELFTEST);
+      break;
     case SET_TOUCH_CAL:  touch_cal_exec(); break;
     case SET_GREETING:   ez_greet_off = !ez_greet_off; ez_store(); break;
 #ifdef __USE_USB_MSC__
@@ -2819,7 +2907,10 @@ static void on_jog_press(void)
     break;
   case EZ_SCR_KEYPAD: kp_key(ez_kp_order[kp_sel]); break;
   case EZ_SCR_SOON:   go(EZ_SCR_MENU); break;
-  case EZ_SCR_SELFTEST: if (st_phase != ST_RUNNING) st_start(); break;
+  case EZ_SCR_SELFTEST:
+    if (level_phase) st_back();   // require a deliberate screen press for calibration
+    else if (st_phase != ST_RUNNING) st_start();
+    break;
   }
   ez_dirty = true;
 }
@@ -2900,7 +2991,10 @@ static void on_key(int k)
     else go(EZ_SCR_MENU);                         // MENU: the last key in both layouts
     break;
   case EZ_SCR_SELFTEST:
-    if (k == 0 && st_phase != ST_RUNNING) st_start();
+    if (level_phase == LEVEL_BUSY) break;
+    if (level_phase >= LEVEL_SAVED) st_back();
+    else if (k == 0 && level_ready()) level_start();
+    else if (k == 0 && st_phase != ST_RUNNING) st_start();
     else if (k == 1) st_back();
     break;
   case EZ_SCR_SOON:
@@ -3265,7 +3359,7 @@ void ui_process(void)
     ez_dirty = true;
   }
   // the self test has ended (ui_process does not run while it runs)
-  if (st_phase == ST_RUNNING && !(sweep_mode & SWEEP_SELFTEST)) {
+  if (st_phase == ST_RUNNING && !(sweep_mode & (SWEEP_SELFTEST | SWEEP_CALIBRATE))) {
     st_finish();
     ez_screen = EZ_SCR_SELFTEST;
     ez_dirty = true;

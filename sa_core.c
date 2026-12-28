@@ -531,6 +531,10 @@ uint8_t in_selftest = false;
 uint8_t ignore_stored = false;
 uint8_t in_step_test = false;
 uint8_t in_calibration = false;
+#ifdef __EASY__
+// 2026-12-28. Stage input corrections until the complete run succeeds.
+static bool staging_levels;
+#endif
 uint8_t calibration_stage;
 
 void update_min_max_freq(void)
@@ -1717,7 +1721,10 @@ float set_actual_power(float target_level)              // Set peak level to kno
       config.low_level_offset += offset_correction;
   }
   dirty = true;
-  config_save();
+#ifdef __EASY__
+  if (!staging_levels)
+#endif
+    config_save();
   return offset_correction;
   // dirty = true;             // No HW update required, only status panel refresh
 }
@@ -7459,6 +7466,11 @@ void sort_spur_count(void) {
 //static bool test_wait = false;
 static int test_step = 0;
 #ifdef __EASY__
+// Don't let a skipped or interrupted request reuse the previous full pass.
+void ez_selftest_invalidate(void)
+{
+  memset(test_status, TS_WAITING, sizeof test_status);
+}
 // EasySA draws the self test itself (ez_ui.c): the state of test i, -1 past the last
 int ez_selftest_state(int i, const char **cause)
 {
@@ -8246,6 +8258,9 @@ enum {CS_NORMAL, CS_SWITCH, CS_MAX };
 #endif
 
 void calibration_busy(void) {
+#ifdef __EASY__
+  if (staging_levels) return;     // the EasySA progress screen is already visible
+#endif
   ili9341_set_foreground(LCD_BRIGHT_COLOR_GREEN);
   ili9341_drawstring_7x13("Calibration busy", 40, 220);
 }
@@ -8315,6 +8330,11 @@ void calibrate_harmonic(void)
 
 void calibrate(void)
 {
+#ifdef __EASY__
+  int save_status = 0;
+  void *saved_levels = ez_level_begin();
+  staging_levels = true;
+#endif
   int local_test_status;
   int old_sweep_points = setting._sweep_points;
 #ifdef TINYSA4
@@ -8330,6 +8350,13 @@ void calibrate(void)
   float direct_level=0.0;
   setting.test_argument = -7;
   selftest(0);
+#ifdef __EASY__
+  // The internal filter test recalls the stored configuration. Keep live
+  // settings, including the output calibration and Ultra mode.
+  memcpy(&config, saved_levels, sizeof config);
+  if (test_status[6] != TS_PASS || !isfinite(peakLevel) ||
+      peakFreq <= 28000000 || peakFreq >= 32000000) goto low_level;
+#endif
   int if_error = peakFreq - 30000000;
   if (if_error > -2000000 && if_error < 2000000) {
     config.frequency_IF1 += if_error;
@@ -8380,10 +8407,16 @@ void calibrate(void)
     redraw_request |= REDRAW_AREA | REDRAW_CAL_STATUS;
     draw_all(TRUE);
     set_jump_config(i, get_jump_config(i) + measure_jump(i));
+#ifdef __EASY__
+    if (!isfinite(get_jump_config(i))) goto low_level;
+#endif
     calibration_busy();
     chThdSleepMilliseconds(100);
     test_acquire(TEST_JUMP);                        // Acquire test
     set_jump_config(i, get_jump_config(i) + measure_jump(i));
+#ifdef __EASY__
+    if (!isfinite(get_jump_config(i))) goto low_level;
+#endif
     calibration_busy();
     chThdSleepMilliseconds(100);
   }
@@ -8394,7 +8427,12 @@ void calibrate(void)
 
 #endif
 #endif
+#ifdef __EASY__
+  config.input_is_calibrated = false;
+  config.low_level_offset = 0;   // do not reset output calibration for an input run
+#else
   reset_calibration();
+#endif
 #ifdef TINYSA4
   //int current_correction_calibration = 0;
 #endif
@@ -8543,6 +8581,9 @@ void calibrate(void)
         float stage_level = marker_to_value(0);     // the averaged marker the stages calibrate with, not peakLevel: on a
                                                     // flat trace whose first point is the highest the peak finder leaves
                                                     // peakLevel at -170 (ZS405, 2026-11-18)
+#ifdef __EASY__
+        if (!isfinite(stage_level)) goto low_level;
+#endif
         if ((calibration_stage == CS_NORMAL && stage_level < -60)
 #ifdef TINYSA4
             || (calibration_stage == CS_LNA && stage_level < -60)
@@ -8552,6 +8593,9 @@ void calibrate(void)
         ) {
 #ifdef TINYSA4
 low_level:
+#endif
+#ifdef __EASY__
+          goto quit;
 #endif
           ili9341_set_foreground(LCD_BRIGHT_COLOR_RED);
           ili9341_drawstring_7x13("Signal level incorrect", 30, CAL_MSG_Y);
@@ -8588,6 +8632,9 @@ low_level:
         else
 #endif
           offset = set_actual_power(CAL_LEVEL);           // Should be -23.5dBm (V0.2) OR 25 (V0.3)
+#ifdef __EASY__
+        if (!isfinite(offset)) goto quit;
+#endif
         calibration_busy();
         chThdSleepMilliseconds(100);
       }
@@ -8635,6 +8682,18 @@ low_level:
 #ifdef TINYSA4
   config.ultra = old_ultra;
 #endif
+#ifdef __EASY__
+  save_status = !config_save() && !memcmp(&config, (const void *)SAVE_CONFIG_ADDR, sizeof config) ? 1 : -1;
+quit:
+  staging_levels = false;
+  if (save_status != 1) memcpy(&config, saved_levels, sizeof config);
+  in_calibration = false;
+  force_signal_path = false;
+  setting.test_argument = 0;
+  ADF4351_recalculate_PFDRFout();
+  dynamic_spur_IF = 0;
+  set_freq_boundaries();
+#else
   config_save();
   ili9341_set_foreground(LCD_BRIGHT_COLOR_GREEN);
   ili9341_drawstring_7x13("Calibration complete", 40, CAL_MSG_Y + 20);
@@ -8645,12 +8704,17 @@ quit:
   ili9341_drawstring_7x13("Touch screen to continue", 40, CAL_MSG_Y + 40);
   wait_user();
   ili9341_clear_screen();
+#endif
   set_sweep_points(old_sweep_points);
   in_selftest = false;
 //  set_refer_output(-1);
   reset_settings(M_LOW);
   set_refer_output(-1);
   test_wait = false;
+#ifdef __EASY__
+  update_min_max_freq();
+  ez_level_finish(save_status);
+#endif
 }
 
 

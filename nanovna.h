@@ -1686,6 +1686,9 @@ bool isFullScreenMode(void);
 #ifdef __EASY__
 void *plot_borrow_memory(uint32_t *size);   // plot.c: memory for EasySA's display list
 void ez_selftest_progress(void);
+void ez_selftest_invalidate(void);
+void *ez_level_begin(void);
+void ez_level_finish(int status);
 void ez_remote_jog(int j);              // EasySA: 1 up, -1 down, 2 press, from the shell            // ez_ui.c: draws the self test list
 int  ez_selftest_state(int i, const char **cause);   // sa_core.c: TS_WAITING .. TS_CRITICAL, -1 past the last
 int  ez_selftest_step(void);
