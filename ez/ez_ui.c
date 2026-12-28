@@ -21,6 +21,7 @@
 #include "ez_screens.h"
 #include "ez_touchcal.h"
 #include "fw_update.h"
+#include "ez_profiles.h"
 
 #pragma GCC push_options
 #pragma GCC optimize ("Os")
@@ -2314,7 +2315,7 @@ EZ_GUARD static void model_keypad(void)
 //------------------------------------------------------------------------------
 // Lists: Settings, band groups, bands
 //------------------------------------------------------------------------------
-enum { LIST_SETTINGS, LIST_GROUPS, LIST_BANDS, LIST_FIRMWARE, LIST_CUSTOM };
+enum { LIST_SETTINGS, LIST_GROUPS, LIST_BANDS, LIST_FIRMWARE, LIST_CUSTOM, LIST_PROFILES };
 static uint8_t list_kind, list_sel, list_group, list_owner = EZ_SCR_SCAN;
 
 enum { SET_THEME, SET_CLOCK, SET_ULTRA, SET_SELFTEST, SET_TOUCH_CAL, SET_GREETING,
@@ -2453,8 +2454,177 @@ static void fw_install(void)
   note(fwu_error_text(err));
 }
 
+// Modified 2026-12-28. Eight SD slots. Browsing never applies a profile.
+enum { PROF_LIST, PROF_LOAD, PROF_SAVE };
+static uint8_t prof_action;
+static struct {
+  ez_pair_t pair;
+  uint32_t stamp[EZ_SLOTS];
+  char summary[EZ_SLOTS][30];
+} slots;
+
+static bool profile_band(int b, bool custom)
+{
+  return b < (int)BAND_COUNT || (b == BAND_CUSTOM && custom);
+}
+
+bool ez_profile_valid(const ez_profile_t *p)
+{
+  bool custom = p->custom_lo && p->custom_lo < p->custom_hi && p->custom_hi <= 7000000;
+  if (!custom && (p->custom_lo || p->custom_hi)) return false;
+  if (!profile_band(p->last_band, custom) || !profile_band(p->tx_band, custom)) return false;
+  if (!profile_band(p->band, custom)) return false;
+  return p->signal && p->signal <= 10000000000ULL && p->span < SC_SPANS &&
+         p->center && p->center <= 10000000000ULL &&
+         p->width >= 25000 && p->width <= 20000000 && !(p->width & 1) &&
+         p->filter_lo >= 10 && p->filter_lo < p->filter_hi && p->filter_hi <= 10000000 &&
+         p->generator >= GEN_MIN && p->generator <= 10000000000ULL &&
+         p->level_x10 >= -1300 && p->level_x10 <= 300 && p->mod < GEN_MODS &&
+         p->step < GEN_STEPS && p->att <= TX_ATT_MAX && p->att % 10 == 0 &&
+         p->limit < TX_LIMITS && p->watch < 4 && !(p->flags & ~7u);
+}
+
+static void profile_pack(ez_profile_t *p)
+{
+  memset(p, 0, sizeof *p);
+  p->signal = sc_target; p->span = sc_span;
+  // Keep the same record layout with and without the optional task screens.
+#ifdef CP_MIN_WIDTH
+  p->center = cp_center; p->width = cp_width;
+#else
+  p->center = 433920000; p->width = 125000;
+#endif
+  p->band = bs_band;
+  p->tx_band = tx_band; p->att = tx_att; p->limit = tx_limit;
+  if (cust_lo && cust_lo < cust_hi) { p->custom_lo = cust_lo; p->custom_hi = cust_hi; }
+  p->last_band = bs_band;
+  p->filter_lo = filt_start; p->filter_hi = filt_stop;
+  p->generator = gen_freq; p->level_x10 = gen_level_x10; p->step = gen_step; p->mod = gen_mod;
+#ifdef EZ_WATCH_LEARN
+  p->watch = watch_step;
+#else
+  p->watch = 1;
+#endif
+  p->flags = bs_hold;
+}
+
+static void profile_apply(const ez_profile_t *p)
+{
+  sc_target = p->signal; sc_span = p->span;
+#ifdef CP_MIN_WIDTH
+  cp_center = p->center; cp_width = p->width;
+  cp_valid = false;
+#endif
+  cust_lo = p->custom_lo; cust_hi = p->custom_hi;
+  bs_band = p->band;
+  tx_band = p->tx_band; tx_att = p->att; tx_limit = p->limit;
+  filt_start = p->filter_lo; filt_stop = p->filter_hi;
+  gen_freq = p->generator; gen_level_x10 = p->level_x10; gen_mod = p->mod; gen_step = p->step;
+  gen_on = false; gen_field = 0;
+#ifdef EZ_WATCH_LEARN
+  watch_step = p->watch;
+  watch_ready = bs_paused = false;
+#endif
+  bs_hold = p->flags & 1;
+  sc_valid = bs_valid = false;
+  bs_n = tx_n = 0;
+  filt_state = FILT_NONE;
+  ez_store(); // existing RTC settings only. Never write config or calibration.
+}
+
+static bool profile_mount(void)
+{
+  if (!SD_Inserted()) { note("No SD card inserted"); return false; }
+  if (f_mount(fs_volume, "", 1) != FR_OK) { note("SD card error"); return false; }
+  return true;
+}
+
+// Scan once on entry, then re-read before each explicit action. The CRC
+// includes the generation and slot, so card swaps invalidate confirmation.
+static bool profile_scan(void)
+{
+  prof_action = PROF_LIST;
+  if (!profile_mount()) return false;
+  for (int i = 0; i < EZ_SLOTS; i++) {
+    ez_pair_t *pair = &slots.pair;
+    if (!ez_profile_read(fs_file, i, pair)) { note("SD read failed"); return false; }
+    char *s = slots.summary[i];
+    slots.stamp[i] = 0;
+    if (pair->latest < 0) cat_str(s, pair->damaged ? "Invalid file" : "Empty");
+    else {
+      const ez_profile_t *p = &pair->copy[pair->latest];
+      slots.stamp[i] = p->crc;
+      if (pair->damaged) cat_str(s, "Recovery copy");
+      else ez_fmt_freq(cat_str(cat_str(s, band_name(p->band)), " / "), p->signal, 3);
+    }
+  }
+  return true;
+}
+
+static void profile_action(int action, bool confirm)
+{
+  prof_action = PROF_LIST;
+  int i = list_sel;
+  if (i >= EZ_SLOTS || !profile_mount()) return;
+  ez_pair_t *pair = &slots.pair;
+  if (!ez_profile_read(fs_file, i, pair)) { note("SD read failed"); return; }
+  ez_profile_t *saved = pair->latest < 0 ? NULL : &pair->copy[pair->latest];
+  if ((saved ? saved->crc : 0) != slots.stamp[i]) { note("Card changed. Reopen Profiles"); return; }
+  if (action == PROF_LOAD && !saved) { note(pair->damaged ? "Invalid profile" : "Empty slot"); return; }
+  if (action == PROF_SAVE && pair->damaged) { note("File damaged. Use a new slot"); return; }
+  if (action == PROF_SAVE) {
+    ez_profile_t *p = &pair->copy[pair->latest == 0 ? 1 : 0];
+    profile_pack(p);
+    if (!ez_profile_valid(p)) { note("Check measurement ranges"); return; }
+  }
+  if (!confirm) { prof_action = action; note(NULL); return; }
+  if (action == PROF_LOAD) {
+    profile_apply(saved);
+    go(EZ_SCR_MENU);
+    note("Profile loaded. Output off");
+  } else {
+    bool ok = ez_profile_write(fs_file, i, pair);
+    go(EZ_SCR_MENU);
+    note(ok ? "Profile saved and verified" : "Profile write failed");
+  }
+}
+
+EZ_GUARD __attribute__((noinline)) static void model_profiles(void)
+{
+  char b[EZ_LINE], *e;
+  M.title = "SD PROFILES";
+  if (prof_action == PROF_LIST) {
+    for (int i = 0; i < EZ_SLOTS; i++) {
+      ez_fmt_uint(cat_str(b, "Profile "), i+1);
+      M.items[i] = (ez_item_t){keep(b), slots.summary[i], 0, 0};
+    }
+    M.keys[2] = "LOAD"; M.keys[3] = "SAVE"; M.keys[4] = "BACK";
+    return;
+  }
+  bool save = prof_action == PROF_SAVE;
+  int last = slots.pair.latest;
+  const ez_profile_t *p = &slots.pair.copy[save ? (last == 0 ? 1 : 0) : last];
+  e = cat_str(b, save ? "SAVE TO PROFILE " : "LOAD PROFILE ");
+  cat_str(ez_fmt_uint(e, list_sel + 1), "?");
+  M.info_title = keep(b);
+  e = cat_str(cat_str(b, "Band Scan   "), band_name(p->band));
+  cat_str(e, p->flags & 1 ? "   HOLD" : "   LIVE");
+  M.info_big[0] = keep(b);
+  e = ez_fmt_freq(cat_str(b, "Signal   "), p->signal, 4);
+  ez_fmt_freq(cat_str(e, "  /  "), sc_spans[p->span], 0);
+  M.info_big[1] = keep(b);
+  e = cat_str(cat_str(b, "TX "), band_name(p->tx_band));
+  cat_str(ez_fmt_uint(cat_str(e, "     ATT "), p->att), " dB");
+  M.info = keep(b);
+  M.info2 = save ? "Stores the current setup. The previous valid copy stays on the card." :
+                   "Restores the setup with output off. Ultra and calibration stay unchanged.";
+  memset(M.keys, 0, sizeof M.keys);
+  M.keys[0] = save ? "SAVE" : "LOAD"; M.keys[1] = "CANCEL"; M.main_key = 1;
+}
+
 static int list_count(void)
 {
+  if (list_kind == LIST_PROFILES) return EZ_SLOTS;
   return list_kind == LIST_SETTINGS ? SET_COUNT : list_kind == LIST_GROUPS ? GROUP_TOP + 1 :
          list_kind == LIST_FIRMWARE ? fw_count : list_kind == LIST_CUSTOM ? 3 :
          list_group == GRP_DEV ? dev_lines() : group_count(list_group);
@@ -2467,6 +2637,7 @@ EZ_GUARD static void model_list(void)
   M.n_items = list_count();
   M.sel = list_sel;
   M.keys[0] = "UP"; M.keys[1] = "DOWN"; M.keys[3] = "BACK"; M.main_key = 2;
+  if (list_kind == LIST_PROFILES) { model_profiles(); return; }
   if (list_kind == LIST_SETTINGS) {
     M.title = "SETTINGS";
     M.keys[2] = "CHANGE";
@@ -2585,6 +2756,7 @@ enum {
   MENU_TX,
   MENU_GEN,
   MENU_FILTER,
+  MENU_PROFILES,
   MENU_SETTINGS,
   MENU_COUNT
 };
@@ -2594,6 +2766,7 @@ static const char *const menu_label[MENU_COUNT] = {
   "Transmitter Check",
   "Signal Generator",
   "Filter Test",
+  "SD Profiles",
   "Settings"
 };
 static const char *const menu_note[MENU_COUNT] = {
@@ -2602,6 +2775,7 @@ static const char *const menu_note[MENU_COUNT] = {
   "A transmitter's power and its harmonics 2H to 6H, through an attenuator. Clean or not, against a limit.",
   "A test signal from the CAL port: frequency, level, AM or FM. It always starts switched off.",
   "The response of a filter, with a noise source: reference first, then the filter in between.",
+  "Store eight setups on the card. The list shows band and signal target. Loading leaves the output off.",
   "Theme, Ultra mode, self test, touch calibration, firmware update.",
 };
 static uint8_t soon_title;
@@ -2685,6 +2859,9 @@ static void menu_open(int i)
   else if (i == MENU_TX) go(EZ_SCR_TX);
   else if (i == MENU_GEN) { gen_on = false; go(EZ_SCR_GEN); }
   else if (i == MENU_FILTER) go(EZ_SCR_FILTER);
+  else if (i == MENU_PROFILES) {
+    if (profile_scan()) { note(NULL); go(EZ_SCR_LIST); list_open(LIST_PROFILES, 0); }
+  }
   else if (i == MENU_SETTINGS) { go(EZ_SCR_LIST); list_open(LIST_SETTINGS, 0); }
   else { soon_title = i; go(EZ_SCR_SOON); }
 }
@@ -2700,6 +2877,7 @@ static void bs_check(void)
 static void list_choose(int i)
 {
   switch (list_kind) {
+  case LIST_PROFILES: profile_action(PROF_LOAD, false); break;
   case LIST_SETTINGS:
     switch (i) {
     case SET_THEME:      ez_theme = (ez_theme + 1) % EZ_THEME_COUNT; ez_store(); break;
@@ -2759,6 +2937,7 @@ static void list_choose(int i)
 
 static void list_back(void)
 {
+  if (list_kind == LIST_PROFILES && prof_action) { prof_action = PROF_LIST; return; }
   if (list_kind == LIST_FIRMWARE) { fw_pick = -1; list_open(LIST_SETTINGS, SET_SD_UPDATE); }
   else if (list_kind == LIST_BANDS && is_sub(list_group)) {
     int line = dev_sub_line(list_group);          // back to Radio and devices, on its line
@@ -2794,7 +2973,7 @@ static void on_jog_move(int dir)
   switch (ez_screen) {
   case EZ_SCR_MENU:   if (!flip_ask) menu_sel = (menu_sel + MENU_COUNT + dir) % MENU_COUNT; break;
   case EZ_SCR_LIST: {
-    if (list_kind == LIST_FIRMWARE && fw_pick >= 0) break;
+    if ((list_kind == LIST_PROFILES && prof_action) || (list_kind == LIST_FIRMWARE && fw_pick >= 0)) break;
     int n = list_count();
     list_sel = (list_sel + n + dir) % n;
     dfu_armed = 0;
@@ -2820,7 +2999,8 @@ static void on_jog_press(void)
   switch (ez_screen) {
   case EZ_SCR_MENU:   if (flip_ask) flip_ask = false; else menu_open(menu_sel); break;
   case EZ_SCR_LIST:
-    if (list_kind == LIST_FIRMWARE && fw_pick >= 0) fw_pick = -1;   // the jog: CANCEL
+    if (list_kind == LIST_PROFILES && prof_action) prof_action = PROF_LIST;
+    else if (list_kind == LIST_FIRMWARE && fw_pick >= 0) fw_pick = -1;   // the jog: CANCEL
     else list_choose(list_sel);
     break;
   case EZ_SCR_SIGNAL: sc_span = (sc_span + 1) % SC_SPANS; sc_apply(); break;
@@ -2864,6 +3044,15 @@ static void on_key(int k)
     else if (k == 3) flip_ask = true;             // DISPLAY: ask first
     break;
   case EZ_SCR_LIST:
+    if (list_kind == LIST_PROFILES) {
+      if (prof_action) {
+        if (k == 0) profile_action(prof_action, true);
+        else prof_action = PROF_LIST;
+      } else if (k < 2) on_jog_move(k ? 1 : -1);
+      else if (k < 4) profile_action(k == 2 ? PROF_LOAD : PROF_SAVE, false);
+      else list_back();
+      break;
+    }
     if (list_kind == LIST_FIRMWARE && fw_pick >= 0) {   // INSTALL, CANCEL
       if (k == 0) fw_install();
       else fw_pick = -1;
@@ -3083,7 +3272,8 @@ static void on_touch(int x, int y)
     int rh = (EZ_KEYS_Y - EZ_STATUS_H) / MENU_COUNT; if (rh > 44) rh = 44;
     int i = (y - EZ_STATUS_H) / rh;
     if (i < MENU_COUNT) { if (i == menu_sel) menu_open(i); else menu_sel = i; }
-  } else if (ez_screen == EZ_SCR_LIST && list_kind == LIST_FIRMWARE && fw_pick >= 0) {
+  } else if (ez_screen == EZ_SCR_LIST && ((list_kind == LIST_PROFILES && prof_action) ||
+             (list_kind == LIST_FIRMWARE && fw_pick >= 0))) {
     // asking: only the keys count
   } else if (ez_screen == EZ_SCR_LIST && y >= EZ_STATUS_H) {
     int n = list_count();

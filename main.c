@@ -155,7 +155,12 @@ systime_t last_auto_save = 0;
 #endif
 
 #ifdef TINYSA4
+#ifdef __EASY__
+// 2026-12-28. Leave room for nested SD card calls and the input calibration.
+static THD_WORKING_AREA(waThread1, 1536);
+#else
 static THD_WORKING_AREA(waThread1, 1224);
+#endif
 systime_t restart_set_time = 0;
 systime_t restart_interval = 0;
 #else
