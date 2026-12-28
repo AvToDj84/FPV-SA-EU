@@ -1459,6 +1459,12 @@ draw_all_cells(bool flush_markmap)
 void
 draw_all(bool flush)
 {
+#ifdef __EASY__
+  // 2026-12-28. EasySA always returns true from isFullScreenMode().
+  // Drop the unreachable classic renderer even without link-time optimization.
+  (void)flush;
+  return;
+#endif
   if (isFullScreenMode()) return;
 #ifdef __LEVEL_METER__
   level_text[0] = 0;    // Clear level text
