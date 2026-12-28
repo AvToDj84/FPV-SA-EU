@@ -154,8 +154,17 @@ static void status_bar(const ez_model_t *m) {
   dt_rect(0, 0, 30, h - 1, T->accent);
   dt_text(15, 4, &dt_font_bodyb, T->on_accent, DT_CENTER, "EZ");
   int x = 30;
+  if (m->scan_watch && !m->info_title) {
+    x = EZ_PAUSE_X1;
+    bool active = m->paused;
+    dt_rect(EZ_PAUSE_X0 + 2, 2, x - EZ_PAUSE_X0 - 4, h - 5, active ? T->accent : T->panel);
+    dt_text((EZ_PAUSE_X0 + x) / 2, 5, &dt_font_smallb,
+            active ? T->on_accent : m->can_pause ? T->accent_text : T->muted, DT_CENTER,
+            active ? "RESUME" : "PAUSE");
+    dt_vline(x, 0, h, 1, T->border);
+  }
 #ifdef EZ_CALLSIGN                                    // "by OE4JHW" next to the badge
-  {
+  else {
     int cw = dt_text_width(&dt_font_small, "by " EZ_CALLSIGN) + 16;
     dt_text(x + 8, 5, &dt_font_small, T->muted, DT_LEFT, "by " EZ_CALLSIGN);
     x += cw;
@@ -247,7 +256,8 @@ static void soft_keys(const ez_model_t *m) {
       tri_up(lx + tw + 12, cy - 1, 6, c);
       tri_down(lx + tw + 28, cy + 1, 6, c);
     }
-    else dt_text(x + w / 2, cy - dt_font_bodyb.height / 2, &dt_font_bodyb, c, DT_CENTER, m->keys[k]);
+    else dt_text(x + w / 2, cy - dt_font_bodyb.height / 2,
+                 m->keys[k][0] == '+' ? &dt_font_body : &dt_font_bodyb, c, DT_CENTER, m->keys[k]);
   }
 }
 
@@ -517,6 +527,9 @@ static void build_scan(const ez_model_t *m) {
   char buf[24];
   box_t b = {12, EZ_STATUS_H + 8, DT_W - 24, 94};
   chart(m, &b, true);
+  if (m->sub)
+    dt_text(DT_W / 2, b.y + b.h + 2, &dt_font_small,
+            m->verdict_warn ? T->warn : T->muted, DT_CENTER, m->sub);
   // numbers over the peaks
   for (int i = 0; i < m->n_peaks; i++) {
     int x = chart_xf(m, &b, m->peaks[i].freq), y = chart_y(m, &b, m->peaks[i].level) - 18;
@@ -532,7 +545,7 @@ static void build_scan(const ez_model_t *m) {
   dt_text(20, y + 3, &dt_font_small, T->muted, DT_LEFT, "#");
   dt_text(48, y + 3, &dt_font_small, T->muted, DT_LEFT, "FREQUENCY");
   dt_text(222, y + 3, &dt_font_small, T->muted, DT_RIGHT, "LEVEL");
-  dt_text(292, y + 3, &dt_font_small, T->muted, DT_RIGHT, "POWER mW");
+  dt_text(292, y + 3, &dt_font_small, T->muted, DT_RIGHT, m->scan_watch ? "RISE" : "POWER mW");
   dt_text(312, y + 3, &dt_font_small, T->muted, DT_LEFT, "STRENGTH");
   dt_text(DT_W - 16, y + 3, &dt_font_small, T->muted, DT_RIGHT, "USUALLY");
   y += 20;
@@ -553,8 +566,9 @@ static void build_scan(const ez_model_t *m) {
     dt_text(48, ty, &dt_font_bodyb, sel ? T->accent_text : T->strong, DT_LEFT, dt_strdup(buf));
     char *e = ez_fmt_fixed(buf, p->level, 1); cat(e, " dBm");
     dt_text(222, ty, &dt_font_body, T->text, DT_RIGHT, dt_strdup(buf));
-    ez_fmt_mw(buf, p->level, false);            // the unit is in the heading
-    dt_text(292, ty, &dt_font_body, T->text, DT_RIGHT, dt_strdup(buf));
+    if (m->scan_watch) cat(ez_fmt_uint(cat(buf, "+"), m->rise[i]), " dB");
+    else ez_fmt_mw(buf, p->level, false);
+    dt_text(292, ty, &dt_font_body, m->scan_watch ? T->good : T->text, DT_RIGHT, dt_strdup(buf));
     // strength bar from -120 to -20 dBm
     float t = (p->level + 120.0f) / 100.0f;
     if (t < 0) t = 0;

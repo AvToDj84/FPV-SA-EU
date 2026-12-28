@@ -20,6 +20,7 @@
 #include <math.h>
 #include "ez_screens.h"
 #include "ez_touchcal.h"
+#include "ez_watch.h"
 #include "fw_update.h"
 
 #pragma GCC push_options
@@ -1210,6 +1211,12 @@ static void sc_step(int dir)
 //------------------------------------------------------------------------------
 static bool bs_hold;                 // max hold: catch signals that come and go
 static bool bs_valid, bs_out_of_range;
+static float bs_floor;
+static bool bs_watch, watch_ready, bs_paused;
+static ez_watch_t watch;
+_Static_assert(POINTS_COUNT <= EZ_WATCH_BINS, "Watch storage");
+static const uint8_t watch_steps[] = {6, 10, 15, 20};
+static uint8_t watch_step = 1;
 static uint16_t bs_points;
 static freq_t bs_start, bs_stop;
 
@@ -1226,12 +1233,13 @@ static void bs_apply(void)
 {
   if (setting.mode != M_LOW)
     set_mode(M_LOW);
-  bs_valid = false;
+  bs_valid = bs_paused = watch_ready = false;
+  watch.learned = 0;
   bs_n = bs_sel = 0;
   no_external_gain();
   bs_out_of_range = (freq_t)band_hi(bs_band) * 1000 > maxFreq;
   if (bs_out_of_range) { sweep_off(); ez_store(); return; }
-  set_average(TRACE_ACTUAL, bs_hold ? AV_MAX_HOLD : AV_OFF);   // also clears a running hold
+  set_average(TRACE_ACTUAL, bs_hold && !bs_watch ? AV_MAX_HOLD : AV_OFF);   // also clears a running hold
   set_sweep_frequency(ST_START, (freq_t)band_lo(bs_band) * 1000);
   set_sweep_frequency(ST_STOP, (freq_t)band_hi(bs_band) * 1000);
   sweep_on();
@@ -1243,23 +1251,44 @@ static void bs_analyze(void)
 {
   int n = sweep_points;
   if (n < 3 || n > POINTS_COUNT) { bs_valid = false; bs_n = 0; return; }
+  if (bs_watch) {
+    if (!bs_current() || actual_rbw_x10 != watch.rbw) {
+      watch.learned = 0;
+    }
+    if (setting.mode != M_LOW || setting.average[TRACE_ACTUAL] != AV_OFF ||
+        setting.external_gain || setting.normalized[TRACE_ACTUAL]) {
+      bs_valid = watch_ready = false;
+      bs_n = bs_sel = watch.learned = 0;
+      return;
+    }
+    watch_ready = ez_watch_ready(&watch, actual_t, n, actual_rbw_x10);
+    if (!watch.learned) { bs_valid = false; bs_n = bs_sel = 0; return; }
+  }
   bs_points = n;
   bs_start = getFrequency(0);
   bs_stop = getFrequency(n - 1);
   memcpy(display_trace, actual_t, n * sizeof display_trace[0]);
-  float thr = noise_floor() + 10.0f;
+  bs_floor = noise_floor();
+  float thr = bs_floor + 10.0f;
   int sep = n / 40 < 2 ? 2 : n / 40;
   bs_n = 0;
+  if (bs_watch && !watch_ready) { bs_valid = true; bs_sel = 0; return; }
   while (bs_n < BS_PEAKS) {
     int best = -1;
-    for (int i = 1; i < n - 1; i++) {
-      float v = actual_t[i];
-      if (v < thr || v < actual_t[i - 1] || v < actual_t[i + 1]) continue;
-      if (best >= 0 && v <= actual_t[best]) continue;
+    float rank = -201;
+    // A change can start at the first bin or end at the last bin.
+    for (int i = bs_watch ? 0 : 1; i < n - (bs_watch ? 0 : 1); i++) {
+      float v = display_trace[i];
+      if (v < thr || (i && v < display_trace[i-1]) || (i+1 < n && v < display_trace[i+1])) continue;
+      if (bs_watch) {
+        v = ez_watch_rise(&watch, i, n, v);
+        if (v < watch_steps[watch_step]) continue;
+      }
+      if (v <= rank) continue;
       bool near = false;
       for (int k = 0; k < bs_n; k++)
         if (i > bs_idx[k] - sep && i < bs_idx[k] + sep) { near = true; break; }
-      if (!near) best = i;
+      if (!near) { best = i; rank = v; }
     }
     if (best < 0) break;
     bs_idx[bs_n++] = best;
@@ -1337,6 +1366,25 @@ EZ_GUARD static void model_scan(void)
   if (actual_rbw_x10 && !bs_out_of_range) { fmt_rbw(b); M.chip[1] = keep(b); }
   if (bs_hold) M.chip[2] = "MAX HOLD";
   M.keys[0] = "BAND"; M.keys[1] = bs_hold ? "LIVE" : "HOLD"; M.keys[2] = "CHECK"; M.keys[3] = "MENU";
+  if (bs_watch) {
+    M.scan_watch = true;
+    M.can_pause = bs_current();
+    M.paused = bs_paused;
+    M.title = "WATCH";
+    M.chip[0] = bd_name;
+    M.chip[1] = M.chip[2] = NULL;
+    *b = '+';
+    cat_str(ez_fmt_uint(b + 1, watch_steps[watch_step]), " dB");
+    M.keys[1] = keep(b);
+    M.keys[3] = "LEARN";
+    M.keys[4] = "MENU";
+    if (watch_ready) M.note = "No peaks above the reference";
+    else {
+      e = ez_fmt_uint(cat_str(b, "Learning background  "), watch.learned);
+      ez_fmt_uint(cat_str(e, " / "), EZ_WATCH_LEARN);
+      M.note = keep(b);
+    }
+  }
   M.main_key = bs_n ? 2 : -1;
   M.sel = bs_sel;
   M.f_start = (freq_t)band_lo(bs_band) * 1000;
@@ -1351,6 +1399,14 @@ EZ_GUARD static void model_scan(void)
   }
   if (!bs_current()) return;                         // "Measuring ..."
   float top = -120;
+  if (bs_watch) {
+    e = fmt_rbw(b);
+    if (!level_is_calibrated()) { e = cat_str(e, "  UNCAL"); M.verdict_warn = 1; }
+    if (bs_stop > ULTRA_MAX_FREQ) { cat_str(e, "  HARM"); M.verdict_warn = 1; }
+    M.sub = keep(b);
+    for (int i = 0; i < bs_points; i++)
+      if (display_trace[i] > top) top = display_trace[i];
+  }
   int g = band_group(bs_band);
   bool pre = g == GRP_FPV || g == GRP_GNSS || g < 0;   // g < 0: Custom range
   for (int i = 0; i < bs_n; i++) {
@@ -1358,10 +1414,11 @@ EZ_GUARD static void model_scan(void)
     const char *nm = peak_name(b, (uint32_t)(f / 1000), pre);
     if (nm == b) nm = keep(b);
     M.peaks[i] = (ez_peak_t){f, display_trace[bs_idx[i]], nm};
+    if (bs_watch) M.rise[i] = (uint8_t)ez_watch_rise(&watch, bs_idx[i], bs_points, M.peaks[i].level);
     if (display_trace[bs_idx[i]] > top) top = display_trace[bs_idx[i]];
   }
   M.n_peaks = bs_n;
-  chart_auto(bs_n ? top : noise_floor() + 20);
+  chart_auto(bs_n || (bs_watch && top > bs_floor + 20) ? top : bs_floor + 20);
   M.trace = display_trace;
   if (bs_info && bs_sel < bs_n) model_scan_info();
   else bs_info = false;
@@ -2597,6 +2654,7 @@ static void st_back(void)
 enum {
   MENU_SIGNAL,
   MENU_SCAN,
+  MENU_WATCH,
   MENU_TX,
   MENU_GEN,
   MENU_FILTER,
@@ -2606,6 +2664,7 @@ enum {
 static const char *const menu_label[MENU_COUNT] = {
   "Signal Check",
   "Band Scan",
+  "Watch",
   "Transmitter Check",
   "Signal Generator",
   "Filter Test",
@@ -2614,6 +2673,7 @@ static const char *const menu_label[MENU_COUNT] = {
 static const char *const menu_note[MENU_COUNT] = {
   "How strong is a signal, and is it on the right frequency? Pick a frequency, read the level.",
   "Which signals are in a band? The strongest ones, in a list. Pick one to check it.",
+  "Learn eight live sweeps. Find new or stronger peaks. LEARN starts over.",
   "A transmitter's power and its harmonics 2H to 6H, through an attenuator. Clean or not, against a limit.",
   "A test signal from the CAL port: frequency, level, AM or FM. It always starts switched off.",
   "The response of a filter, with a noise source: reference first, then the filter in between.",
@@ -2651,7 +2711,7 @@ EZ_GUARD static void model_menu(void)
   }
   ez_fmt_freq(b, sc_target, 3);
   M.items[MENU_SIGNAL].value = keep(b);
-  M.items[MENU_SCAN].value = band_name(bs_band);
+  M.items[MENU_SCAN].value = M.items[MENU_WATCH].value = band_name(bs_band);
   M.items[MENU_TX].value = band_name(tx_band);
   M.items[MENU_GEN].value = gen_on ? "ON" : "off";
   {
@@ -2696,7 +2756,8 @@ static void go(uint8_t screen)
 static void menu_open(int i)
 {
   if (i == MENU_SIGNAL) go(EZ_SCR_SIGNAL);
-  else if (i == MENU_SCAN) go(EZ_SCR_SCAN);
+  else if (i == MENU_SCAN) { bs_watch = false; go(EZ_SCR_SCAN); }
+  else if (i == MENU_WATCH) { bs_watch = true; go(EZ_SCR_SCAN); }
   else if (i == MENU_TX) go(EZ_SCR_TX);
   else if (i == MENU_GEN) { gen_on = false; go(EZ_SCR_GEN); }
   else if (i == MENU_FILTER) go(EZ_SCR_FILTER);
@@ -2898,6 +2959,15 @@ static void on_key(int k)
     break;
   case EZ_SCR_SCAN:
     if (k == 0) band_list(EZ_SCR_SCAN, bs_band);
+    else if (bs_watch && (k == 1 || k == 3)) {
+      if (bs_paused) note("Resume Watch first");
+      else if (k == 3) bs_apply();
+      else {
+        watch_step = (watch_step + 1) % (sizeof watch_steps / sizeof watch_steps[0]);
+        bs_n = bs_sel = 0;        // wait for a complete pass at the new threshold
+      }
+    }
+    else if (bs_watch && k == 4) go(EZ_SCR_MENU);
     else if (k == 1) { bs_hold = !bs_hold; bs_apply(); }
     else if (k == 2) bs_check();
     else if (k == 3) go(EZ_SCR_MENU);
@@ -3114,6 +3184,12 @@ static void on_touch(int x, int y)
     return;
   }
   if (y < EZ_STATUS_H) {                          // SAVE BMP, SAVE CSV
+    if (ez_screen == EZ_SCR_SCAN && bs_watch && x >= EZ_PAUSE_X0 && x < EZ_PAUSE_X1) {
+      if (bs_paused) { bs_paused = false; sweep_on(); }
+      else if (bs_current()) { bs_paused = true; sweep_off(); }
+      note(NULL);
+      return;
+    }
     int k = ez_status_key_at(x);
     if (k == EZ_SAVE_BMP) save_bmp();
     else if (k == EZ_SAVE_CSV) save_csv_file();
@@ -3152,7 +3228,7 @@ static void on_touch(int x, int y)
     ez_screen = EZ_SCR_TXDETAIL;                  // the bars (right of the readout, 250 px in ez_screens.c)
   } else if (ez_screen == EZ_SCR_TXDETAIL && y >= EZ_STATUS_H) {
     ez_screen = EZ_SCR_TX;
-  } else if (ez_screen == EZ_SCR_SCAN && y >= SCAN_LIST_Y - 20 && x >= SCAN_POWER_X0 && x < SCAN_POWER_X1) {
+  } else if (ez_screen == EZ_SCR_SCAN && !bs_watch && y >= SCAN_LIST_Y - 20 && x >= SCAN_POWER_X0 && x < SCAN_POWER_X1) {
     // the POWER column (or its heading): what the number means
     int i = y < SCAN_LIST_Y ? bs_sel : (y - SCAN_LIST_Y) / SCAN_ROW_H;
     if (i < bs_n) { bs_sel = i; bs_info = true; }
@@ -3334,7 +3410,7 @@ void ui_process(void)
   // a finished sweep: new numbers for the screen
   if (completed && (sweep_mode & SWEEP_ENABLE)) {
     if (ez_screen == EZ_SCR_SIGNAL) { sc_analyze(); ez_dirty = true; }
-    else if (ez_screen == EZ_SCR_SCAN) { bs_analyze(); ez_dirty = true; }
+    else if (ez_screen == EZ_SCR_SCAN && !bs_paused) { bs_analyze(); ez_dirty = true; }
     else if (ez_screen == EZ_SCR_TX || ez_screen == EZ_SCR_TXDETAIL) { tx_analyze(); ez_dirty = true; }
     else if (ez_screen == EZ_SCR_FILTER) { filt_analyze(); ez_dirty = true; }
   }

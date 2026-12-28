@@ -191,6 +191,7 @@ CSRC = $(STARTUPSRC) \
 ifeq ($(EASY),1)
 # EasySA: its own screens in place of ui.c (ez/README.md)
 CSRC += ez/ez_ui.c ez/ez_screens.c ez/ez_touchcal.c ez/dt_gfx.c ez/dt_fonts.c
+CSRC += ez/ez_watch.c
 else
 CSRC += ui.c
 endif
