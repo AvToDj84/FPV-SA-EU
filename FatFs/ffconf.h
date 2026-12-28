@@ -297,7 +297,8 @@
 /  included somewhere in the scope of ff.h. */
 
 
-#define _WORD_ACCESS	1	/* 0 or 1 */
+/* 2026-12-27: FAT fields can start at odd offsets. Use the byte-wise helpers. */
+#define _WORD_ACCESS	0	/* 0 or 1 */
 /* The _WORD_ACCESS option is an only platform dependent option. It defines
 /  which access method is used to the word data on the FAT volume.
 /

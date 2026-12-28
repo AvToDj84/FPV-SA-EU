@@ -92,7 +92,8 @@ ENTRY(Reset_Handler)
 
 SECTIONS
 {
-    vectors : ALIGN(16) SUBALIGN(16)
+    /* 2026-12-27: the flash vector table does not require a writable code segment. */
+    vectors (READONLY) : ALIGN(16) SUBALIGN(16)
     {
         KEEP(*(.vectors))
     } > VECTORS_FLASH AT > VECTORS_FLASH_LMA
