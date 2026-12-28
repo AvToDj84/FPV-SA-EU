@@ -41,6 +41,8 @@ enum {
 
 // Layout
 #define EZ_STATUS_H  24
+#define EZ_PAUSE_X0 30
+#define EZ_PAUSE_X1 104
 #define EZ_KEYS_Y    272
 #define EZ_KEYS_H    (DT_H - EZ_KEYS_Y)
 #define EZ_KEY_LEFT  "\x01"      // drawn as a triangle
@@ -110,6 +112,8 @@ typedef struct {
   // Band Scan
   ez_peak_t peaks[EZ_PEAKS_MAX];
   uint8_t n_peaks;
+  bool scan_watch, can_pause, paused;
+  uint8_t rise[EZ_PEAKS_MAX];  // dB over local reference, 2026-12-28
   // Transmitter Check: dBc of 2f .. 6f
   float harm[EZ_HARM_MAX];
   uint8_t n_harm;
