@@ -254,8 +254,8 @@ static void soft_keys(const ez_model_t *m) {
 static void banner(const ez_model_t *m) {
   if (!m->banner) return;
   int h = 24, y = EZ_KEYS_Y - h;
-  dt_rect(0, y, DT_W, h, T->warn);
-  dt_text(12, y + 4, &dt_font_body, T->on_accent, DT_LEFT, m->banner);
+  dt_rect(0, y, DT_W, h, m->banner_hint ? T->panel : T->warn);
+  dt_text(12, y + 4, &dt_font_body, m->banner_hint ? T->text : T->on_accent, DT_LEFT, m->banner);
 }
 
 // Five squares, the first n filled, ending at x_right

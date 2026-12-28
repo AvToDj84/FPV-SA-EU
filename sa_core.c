@@ -517,6 +517,28 @@ const int8_t drive_dBm [16] = {-38, -32, -30, -27, -24, -19, -15, -12, -5, -2, 0
 
 float channel_power[3];
 float channel_power_watt[3];
+#ifdef __CHANNEL_POWER__
+// 2026-12-28. Shared by the standard measurement and the Field screen.
+// Each third represents one channel. Add watts and correct for RBW before
+// converting back to dBm. Keep the standard measurement arithmetic unchanged.
+void calculate_channel_power(void)
+{
+  freq_t bw = get_sweep_frequency(ST_SPAN)/3;
+  int old_unit = setting.unit;
+  setting.unit = U_WATT;
+  for (int c = 0; c < 3 ;c++) {
+    channel_power_watt[c] = 0.0;
+    int sp_div3 = sweep_points/3;
+    for (int i =0; i < sp_div3; i++) {
+      channel_power_watt[c] += value(actual_t[i + c*sp_div3]);
+    }
+    float rbw_cor =  ((float)bw) / ((float)actual_rbw_x10 * 100.0);
+    channel_power_watt[c] = channel_power_watt[c] * rbw_cor /(float)sp_div3;
+    channel_power[c] = to_dBm(channel_power_watt[c]);
+  }
+  setting.unit = old_unit;
+}
+#endif
 volatile float flatness;
 
 //int setting.refer = -1;  // Off by default
@@ -6392,20 +6414,7 @@ static volatile int dummy;
     }
 #ifdef __CHANNEL_POWER__
   } else if (setting.measurement == M_CP || setting.measurement == M_SNR || setting.measurement == M_NF_TINYSA|| setting.measurement == M_NF_VALIDATE|| setting.measurement == M_NF_AMPLIFIER) {      // ----------------CHANNEL_POWER measurement
-    freq_t bw = get_sweep_frequency(ST_SPAN)/3;
-    int old_unit = setting.unit;
-    setting.unit = U_WATT;
-    for (int c = 0; c < 3 ;c++) {
-      channel_power_watt[c] = 0.0;
-      int sp_div3 = sweep_points/3;
-      for (int i =0; i < sp_div3; i++) {
-        channel_power_watt[c] += value(actual_t[i + c*sp_div3]);
-      }
-      float rbw_cor =  ((float)bw) / ((float)actual_rbw_x10 * 100.0);
-      channel_power_watt[c] = channel_power_watt[c] * rbw_cor /(float)sp_div3;
-      channel_power[c] = to_dBm(channel_power_watt[c]);
-    }
-    setting.unit = old_unit;
+    calculate_channel_power();
 #endif
   }
 

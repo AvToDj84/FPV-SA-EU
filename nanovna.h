@@ -422,6 +422,7 @@ extern float level_max(void);
 extern float level_range(void);
 extern float channel_power[3];
 extern float channel_power_watt[3];
+void calculate_channel_power(void);    // 2026-12-28, common three-channel integration
 extern const char * const unit_string[];
 extern uint16_t vbwSteps;
 #ifdef __ULTRA__

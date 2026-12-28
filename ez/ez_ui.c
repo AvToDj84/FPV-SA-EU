@@ -1368,6 +1368,145 @@ EZ_GUARD static void model_scan(void)
 }
 
 //------------------------------------------------------------------------------
+// Modified 2026-12-28. Digital channel power. Sweep three equal widths and integrate each in watts
+// with the same RBW correction as the standard tinySA measurement. This is a
+// swept input estimate, unsuitable for measuring individual short packets.
+#define CP_MIN_WIDTH 25000u
+#define CP_MAX_WIDTH 20000000u
+static const uint32_t cp_widths[] = {62500, 125000, 250000, 500000};
+static const uint32_t cp_presets[] = {433920000, 868100000, 915000000};
+static freq_t cp_center = 433920000;
+static uint32_t cp_width = 125000;
+static uint16_t cp_rbw, cp_prev_points;
+static uint32_t cp_prev_rbw;
+static float cp_top;
+static bool cp_valid, cp_range, cp_bad;
+
+static bool cp_limits(freq_t f, freq_t w)
+{
+  return w >= CP_MIN_WIDTH && w <= CP_MAX_WIDTH && !(w & 1) && f >= minFreq + 3*w/2 &&
+         f + 3*w/2 <= maxFreq;
+}
+
+static void cp_apply(void)
+{
+  if (setting.mode != M_LOW) set_mode(M_LOW);
+  bs_valid = cp_valid = cp_bad = false;
+  cp_range = cp_limits(cp_center, cp_width);
+  if (!cp_range) { sweep_off(); return; }
+  no_external_gain();
+  set_average(TRACE_ACTUAL, AV_OFF);
+  if (sweep_points != POINTS_COUNT) set_sweep_points(POINTS_COUNT);
+  set_sweep_frequency(ST_START, cp_center - 3*cp_width/2);
+  set_sweep_frequency(ST_STOP, cp_center + 3*cp_width/2);
+  set_RBW(0);
+  sweep_on();
+}
+
+static bool cp_grid(void)
+{
+  return cp_range && sweep_points == POINTS_COUNT && setting.mode == M_LOW &&
+         setting.average[TRACE_ACTUAL] == AV_OFF &&
+         !setting.external_gain && !setting.normalized[TRACE_ACTUAL] &&
+         getFrequency(0) == cp_center - 3*cp_width/2 &&
+         getFrequency(POINTS_COUNT-1) == cp_center + 3*cp_width/2;
+}
+
+static void cp_analyze(void)
+{
+  _Static_assert(POINTS_COUNT % 3 == 0, "Whole channels only");
+  cp_valid = false;
+  cp_bad = true;
+  // Require at least four resolution bandwidths across the channel.
+  if (!cp_grid() || !actual_rbw_x10 || actual_rbw_x10 * 400u > cp_width ||
+      actual_rbw_x10 * 100u * (POINTS_COUNT - 1) < 3 * cp_width) return;
+  cp_top = -200;
+  for (int i = 0; i < POINTS_COUNT; i++) {
+    float v = actual_t[i];
+    if (!(v >= -200 && v <= 55)) return;
+    if (v > cp_top) cp_top = v;
+  }
+  calculate_channel_power();
+  for (int i = 0; i < 3; i++)
+    if (!isfinite(channel_power[i])) return;
+  cp_rbw = actual_rbw_x10;
+  memcpy(display_trace, actual_t, sizeof display_trace); // keep the trace that produced the reading
+  cp_valid = true;
+  cp_bad = false;
+}
+
+static void cp_bandwidth(void)
+{
+  int i = 0;
+  while (i < 4 && cp_widths[i] <= cp_width) i++;
+  cp_width = cp_widths[i % 4];
+  cp_apply();
+}
+
+static void cp_step(int dir)
+{
+  if (dir < 0 && cp_center <= cp_width) return;
+  freq_t f = dir < 0 ? cp_center - cp_width : cp_center + cp_width;
+  if (cp_limits(f, cp_width)) { cp_center = f; cp_apply(); }
+}
+
+EZ_GUARD __attribute__((noinline)) static void model_channel(void)
+{
+  char b[EZ_LINE];
+  M.screen = EZ_SCR_SIGNAL;
+  M.title = "CHANNEL POWER";
+  M.big_label = "INTEGRATED RF INPUT";
+  M.keys[0] = "FREQ"; M.keys[1] = "PRESET"; M.keys[2] = "WIDTH";
+  M.keys[3] = "CUSTOM"; M.keys[4] = "MENU";
+  M.main_key = 2;
+  ez_fmt_freq(b, cp_center, 4);
+  M.rows[0] = (ez_item_t){"CENTER", keep(b), 0, 0};
+  ez_fmt_freq(b, cp_width, 3);
+  M.rows[1] = (ez_item_t){"CHANNEL WIDTH", keep(b), 0, 0};
+  M.n_rows = 2;
+  M.banner = "Swept estimate for steady signals. Short packets can be missed.";
+  M.banner_hint = true;
+  if (!cp_range || cp_bad || (cp_valid && (!cp_grid() || cp_rbw != actual_rbw_x10))) {
+    M.info_title = cp_range ? "CHECK SWEEP" : "OUT OF RANGE";
+    M.info_big[0] = M.rows[0].value;
+    M.info_big[1] = M.rows[1].value;
+    M.info = cp_range ? "Check RBW and sweep settings. Reselect WIDTH to restart." :
+                        "All three channels must fit. Change center, width or Ultra mode.";
+    M.banner = NULL;
+    return;
+  }
+  if (!cp_valid) {
+    M.verdict = "MEASURING";
+    M.ref = -20; M.range = 100;
+    M.f_start = cp_center - 3*cp_width/2;
+    M.f_stop = cp_center + 3*cp_width/2;
+    return;
+  }
+  ez_fmt_fixed(b, channel_power[1], channel_power[1] < -99.9f ? 0 : 1);
+  M.big = keep(b);
+  M.big_unit = "dBm";
+  ez_fmt_power(b, channel_power[1]);
+  M.verdict = keep(b);
+  cat_str(ez_fmt_freq(cat_str(b, "RBW "), (freq_t)cp_rbw*100, 1), "    150 points / channel");
+  M.sub = keep(b);
+  cat_str(ez_fmt_fixed(b, channel_power[0], 1), " dBm");
+  M.rows[2] = (ez_item_t){"LOWER ADJACENT", keep(b), 0, 0};
+  cat_str(ez_fmt_fixed(b, channel_power[2], 1), " dBm");
+  M.rows[3] = (ez_item_t){"UPPER ADJACENT", keep(b), 0, 0};
+  M.n_rows = 4;
+  if (!level_is_calibrated()) { M.chip[0] = "UNCAL"; M.chip_warn |= 1; }
+  if (cp_center + 3*cp_width/2 > ULTRA_MAX_FREQ) { M.chip[1] = "HARM"; M.chip_warn |= 2; }
+  chart_auto(cp_top);
+  M.trace = display_trace;
+  M.span_lo = POINTS_COUNT/3; M.span_hi = 2*POINTS_COUNT/3 - 1;
+  M.target = cp_center;
+  if (cp_top > -10 || channel_power[0] > -10 || channel_power[1] > -10 || channel_power[2] > -10) {
+    M.banner_hint = false;
+    M.banner = "Very strong input. Check the external attenuator.";
+  }
+}
+
+//------------------------------------------------------------------------------
 // Transmitter Check: a sweep of the band finds the fundamental, then one narrow
 // sweep on each harmonic (1H to 6H) measures it. Round after round.
 // Every value is taken over as soon as it is measured, and held when the
@@ -2279,6 +2418,17 @@ static void kp_key(int k)
   freq_t unit = k == EZ_KP_GHZ ? 1000000000u : k == EZ_KP_MHZ ? 1000000u : 1000u;
   freq_t f = kp_parse(kp_text, unit);
   ez_screen = kp_return;
+  if (kp_return == EZ_SCR_CHANNEL) {
+    if (kp_target == 5) {
+      if (f < CP_MIN_WIDTH || f > CP_MAX_WIDTH || (f & 1)) { note("Width 25 kHz to 20 MHz, even Hz"); return; }
+      cp_width = f;
+    } else {
+      if (!f || f > 10000000000ULL) { note("Invalid center frequency"); return; }
+      cp_center = f;
+    }
+    cp_apply();
+    return;
+  }
   if (kp_target == 3 || kp_target == 4) {        // Custom range
     uint32_t k = (uint32_t)(f / 1000);
     if (f && k <= 7000000) {
@@ -2598,6 +2748,7 @@ enum {
   MENU_SIGNAL,
   MENU_SCAN,
   MENU_TX,
+  MENU_CHANNEL,
   MENU_GEN,
   MENU_FILTER,
   MENU_SETTINGS,
@@ -2607,6 +2758,7 @@ static const char *const menu_label[MENU_COUNT] = {
   "Signal Check",
   "Band Scan",
   "Transmitter Check",
+  "Channel Power",
   "Signal Generator",
   "Filter Test",
   "Settings"
@@ -2615,6 +2767,7 @@ static const char *const menu_note[MENU_COUNT] = {
   "How strong is a signal, and is it on the right frequency? Pick a frequency, read the level.",
   "Which signals are in a band? The strongest ones, in a list. Pick one to check it.",
   "A transmitter's power and its harmonics 2H to 6H, through an attenuator. Clean or not, against a limit.",
+  "Integrated power in a channel and its two neighbors. Use a steady signal. Short packets can be missed.",
   "A test signal from the CAL port: frequency, level, AM or FM. It always starts switched off.",
   "The response of a filter, with a noise source: reference first, then the filter in between.",
   "Theme, Ultra mode, self test, touch calibration, firmware update.",
@@ -2653,6 +2806,8 @@ EZ_GUARD static void model_menu(void)
   M.items[MENU_SIGNAL].value = keep(b);
   M.items[MENU_SCAN].value = band_name(bs_band);
   M.items[MENU_TX].value = band_name(tx_band);
+  ez_fmt_freq(b, cp_width, 1);
+  M.items[MENU_CHANNEL].value = keep(b);
   M.items[MENU_GEN].value = gen_on ? "ON" : "off";
   {
     char *e = ez_fmt_freq(b, (freq_t)filt_start * 1000, 0);
@@ -2678,13 +2833,22 @@ static void model_soon(void)
 //------------------------------------------------------------------------------
 static void go(uint8_t screen)
 {
+  if (ez_screen == EZ_SCR_CHANNEL && screen != EZ_SCR_CHANNEL && screen != EZ_SCR_KEYPAD) {
+    if (cp_prev_points && sweep_points != cp_prev_points) set_sweep_points(cp_prev_points);
+    if (setting.rbw_x10 != cp_prev_rbw) set_RBW(cp_prev_rbw);
+  }
+  if (screen == EZ_SCR_CHANNEL && ez_screen != EZ_SCR_CHANNEL) {
+    cp_prev_points = sweep_points;
+    cp_prev_rbw = setting.rbw_x10;
+  }
   if (setting.mode == M_GENLOW && screen != EZ_SCR_GEN && screen != EZ_SCR_KEYPAD)
     gen_stop();
   if (tx_test != TT_IDLE) tx_test_end(TR_STOPPED);   // the internal attenuator back to AUTO
   bs_info = false;
   ez_screen = screen;
   dfu_armed = 0;
-  if (screen == EZ_SCR_SIGNAL) sc_apply();
+  if (screen == EZ_SCR_CHANNEL) cp_apply();
+  else if (screen == EZ_SCR_SIGNAL) sc_apply();
   else if (screen == EZ_SCR_SCAN) bs_apply();
   else if (screen == EZ_SCR_TX) tx_apply();
   else if (screen == EZ_SCR_GEN) gen_apply();
@@ -2698,6 +2862,7 @@ static void menu_open(int i)
   if (i == MENU_SIGNAL) go(EZ_SCR_SIGNAL);
   else if (i == MENU_SCAN) go(EZ_SCR_SCAN);
   else if (i == MENU_TX) go(EZ_SCR_TX);
+  else if (i == MENU_CHANNEL) go(EZ_SCR_CHANNEL);
   else if (i == MENU_GEN) { gen_on = false; go(EZ_SCR_GEN); }
   else if (i == MENU_FILTER) go(EZ_SCR_FILTER);
   else if (i == MENU_SETTINGS) { go(EZ_SCR_LIST); list_open(LIST_SETTINGS, 0); }
@@ -2816,6 +2981,7 @@ static void on_jog_move(int dir)
     break;
   }
   case EZ_SCR_SIGNAL: sc_step(dir); break;
+  case EZ_SCR_CHANNEL: cp_step(dir); break;
   case EZ_SCR_SCAN:   if (bs_n) bs_sel = (bs_sel + bs_n + dir) % bs_n; break;
   case EZ_SCR_TX:
   case EZ_SCR_TXDETAIL: tx_att_step(dir); break;
@@ -2840,6 +3006,7 @@ static void on_jog_press(void)
     break;
   case EZ_SCR_SIGNAL: sc_span = (sc_span + 1) % SC_SPANS; sc_apply(); break;
   case EZ_SCR_SCAN:   bs_check(); break;
+  case EZ_SCR_CHANNEL: cp_bandwidth(); break;
   case EZ_SCR_TX:     ez_screen = EZ_SCR_TXDETAIL; break;   // the big view
   case EZ_SCR_TXDETAIL: ez_screen = EZ_SCR_TX; break;
   case EZ_SCR_GEN:    gen_field = (gen_field + 1) % 3; break;
@@ -2888,6 +3055,18 @@ static void on_key(int k)
     else if (k == 1) on_jog_move(1);
     else if (k == 2) list_choose(list_sel);
     else if (k == 3) list_back();
+    break;
+  case EZ_SCR_CHANNEL:
+    if (k == 0) kp_open_for(0, "CHANNEL CENTER");
+    else if (k == 1) {
+      int i = 0;
+      while (i < 3 && cp_presets[i] <= cp_center) i++;
+      cp_center = cp_presets[i % 3];
+      cp_apply();
+    }
+    else if (k == 2) cp_bandwidth();
+    else if (k == 3) kp_open_for(5, "CHANNEL WIDTH");
+    else if (k == 4) go(EZ_SCR_MENU);
     break;
   case EZ_SCR_SIGNAL:
     if (k == 0) sc_step(-1);
@@ -2969,6 +3148,7 @@ static bool csv_screen(void)
   case EZ_SCR_TX:
   case EZ_SCR_TXDETAIL:
   case EZ_SCR_FILTER: return true;
+  case EZ_SCR_CHANNEL: return cp_valid && cp_grid() && cp_rbw == actual_rbw_x10;
   default: return false;
   }
 }
@@ -3080,7 +3260,14 @@ EZ_GUARD static void save_csv_file(void)
   char name[FF_LFN_BUF], b[EZ_LINE];
   FRESULT res = sd_create(name, sizeof name, "csv");
   if (res == FR_OK) {
-    if (ez_screen == EZ_SCR_TX || ez_screen == EZ_SCR_TXDETAIL) {
+    if (ez_screen == EZ_SCR_CHANNEL) {
+      res = csv_line("Center (Hz),Width (Hz),RBW (Hz),Lower (dBm),Channel (dBm),Upper (dBm)\r\n");
+      if (res == FR_OK) {
+        plot_printf(b, sizeof b, "%U,%u,%u,%.2f,%.2f,%.2f\r\n", cp_center, cp_width, cp_rbw * 100u,
+                    channel_power[0], channel_power[1], channel_power[2]);
+        res = csv_line(b);
+      }
+    } else if (ez_screen == EZ_SCR_TX || ez_screen == EZ_SCR_TXDETAIL) {
       res = csv_line("Harmonic,Frequency (Hz),Level (dBm),Level (dBc)\r\n");
       for (int k = 0; k < tx_n && res == FR_OK; k++) {
         plot_printf(b, sizeof b, "%dH,%U,%.1f,%.1f\r\n", k + 1, (freq_t)tx_hf[k], tx_res[k], tx_res[k] - tx_res[0]);
@@ -3264,6 +3451,7 @@ EZ_GUARD static void ez_redraw(void)
   case EZ_SCR_MENU:   model_menu(); break;
   case EZ_SCR_LIST:   model_list(); break;
   case EZ_SCR_SIGNAL: model_signal(); break;
+  case EZ_SCR_CHANNEL: model_channel(); break;
   case EZ_SCR_SCAN:   model_scan(); break;
   case EZ_SCR_TX:     model_tx(); break;
   case EZ_SCR_TXDETAIL: model_txdetail(); break;
@@ -3336,6 +3524,7 @@ void ui_process(void)
     if (ez_screen == EZ_SCR_SIGNAL) { sc_analyze(); ez_dirty = true; }
     else if (ez_screen == EZ_SCR_SCAN) { bs_analyze(); ez_dirty = true; }
     else if (ez_screen == EZ_SCR_TX || ez_screen == EZ_SCR_TXDETAIL) { tx_analyze(); ez_dirty = true; }
+    else if (ez_screen == EZ_SCR_CHANNEL) { cp_analyze(); ez_dirty = true; }
     else if (ez_screen == EZ_SCR_FILTER) { filt_analyze(); ez_dirty = true; }
   }
 #ifdef __UI_OFF__
